@@ -1,0 +1,51 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.5;
+  color-scheme: light dark;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  --sa-accent: #a4622c;
+  --sa-accent-strong: #8a4f1f;
+  --sa-accent-deep: #5a3a1f;
+  --sa-accent-muted: #b08a63;
+  --sa-accent-border: #e3b98f;
+  --sa-accent-border-soft: rgba(227, 185, 143, 0.75);
+  --sa-accent-border-hover: #d9a774;
+  --sa-accent-surface: #fff8f1;
+  --sa-accent-tab-start: #fbe3ca;
+  --sa-accent-tab-end: #f3c197;
+  --sa-accent-gradient-start: #f0b27a;
+  --sa-accent-gradient-end: #e58e6d;
+  --sa-accent-ring: rgba(164, 98, 44, 0.12);
+  --sa-accent-ring-strong: rgba(224, 173, 118, 0.35);
+  --sa-heading: #3d2c1e;
+  --sa-hero-border: #f2e4d6;
+  --sa-hero-glow-1: rgba(255, 211, 159, 0.5);
+  --sa-hero-glow-2: rgba(247, 183, 172, 0.38);
+  --sa-hero-bg-start: #fffdf9;
+  --sa-hero-bg-end: #fff4ea;
+  --sa-hero-shadow: rgba(176, 137, 100, 0.1);
+  --sa-tree-glow-1: rgba(255, 214, 170, 0.2);
+  --sa-tree-glow-2: rgba(247, 183, 172, 0.16);
+}
+
+body {
+  margin: 0;
+}
+
+#app {
+  min-height: 100svh;
+}
+
+.page {
+  padding: 24px;
+}
