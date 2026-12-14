@@ -66,4 +66,3 @@
 ---
 
 _Disclaimer: The Sims 3 is a trademark of Electronic Arts Inc. This project is a fan-made tool for personal record-keeping and is not affiliated with EA. (本项目为玩家自制记录工具，游戏版权归 EA 所有。)_
-```
