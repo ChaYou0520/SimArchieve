@@ -6,13 +6,13 @@ export default defineConfig(({ command, mode }) => {
   const portable = command === 'build' && mode === 'portable'
 
   return {
-    base: portable ? './' : '/',
+    base: './',
     plugins: [vue(), ...(portable ? [viteSingleFile()] : [])],
     build: portable
       ? {
-          assetsInlineLimit: 100000000,
-          chunkSizeWarningLimit: 4096,
-        }
+        assetsInlineLimit: 100000000,
+        chunkSizeWarningLimit: 4096,
+      }
       : {},
   }
 })
