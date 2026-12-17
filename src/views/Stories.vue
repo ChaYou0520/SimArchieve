@@ -6,7 +6,7 @@ import RecentSelect from '../components/RecentSelect.vue'
 import StoryContent from '../components/StoryContent.vue'
 import StoryForm from '../components/StoryForm.vue'
 import { useFamilyStore } from '../stores/familyStore'
-import { BIRTH_TAG } from '../utils/storyContent'
+import { BIRTH_TAG, RENOVATION_TAG } from '../utils/storyContent'
 import {
   assignStorySequence,
   getOrderedStories,
@@ -30,6 +30,10 @@ const openCharacter = (id) => {
   router.push(`/character/${id}`)
 }
 
+const openHouses = () => {
+  router.push('/houses')
+}
+
 const storyQuery = ref('')
 const normalizedQuery = computed(() => storyQuery.value.trim())
 
@@ -49,6 +53,8 @@ const visibleStories = computed(() => {
       story.timeLabel,
       story.houseName,
       story.houseAddress,
+      story.renovationName,
+      story.renovationAddress,
       String(story.content ?? '').replace(/<[^>]*>/g, ' '),
       ...(story.tags ?? []),
       ...storyMembers(story).map((member) => member.name),
@@ -321,6 +327,27 @@ onMounted(() => {
               </span>
             </p>
 
+            <p
+              v-if="story.renovationName || story.renovationAddress"
+              class="story-house"
+            >
+              <span class="story-house-label">装修后</span>
+              <span
+                class="story-house-name"
+                :class="{ 'story-house-link': story.renovationHouseId }"
+                :title="story.renovationHouseId ? '查看住址页面' : ''"
+                @click="story.renovationHouseId && openHouses()"
+              >
+                {{ story.renovationName || story.renovationAddress }}
+              </span>
+              <span
+                v-if="story.renovationName && story.renovationAddress"
+                class="story-house-address"
+              >
+                · {{ story.renovationAddress }}
+              </span>
+            </p>
+
             <div v-if="story.tags?.length" class="story-tags">
               <el-tag
                 v-for="tag in story.tags"
@@ -328,7 +355,10 @@ onMounted(() => {
                 size="small"
                 effect="plain"
                 round
-                :class="{ 'is-birth': tag === BIRTH_TAG }"
+                :class="{
+                  'is-birth': tag === BIRTH_TAG,
+                  'is-renovation': tag === RENOVATION_TAG,
+                }"
               >
                 {{ tag }}
               </el-tag>
@@ -596,6 +626,14 @@ onMounted(() => {
   color: #a8b0bd;
 }
 
+.story-house-link {
+  cursor: pointer;
+}
+
+.story-house-link:hover {
+  text-decoration: underline;
+}
+
 .story-tags {
   display: flex;
   flex-wrap: wrap;
@@ -607,6 +645,13 @@ onMounted(() => {
   --el-tag-text-color: #5f9e7f;
   --el-tag-border-color: #b9d8c7;
   background: #f4faf6;
+  font-weight: 600;
+}
+
+.story-tags :deep(.is-renovation) {
+  --el-tag-text-color: #b07a45;
+  --el-tag-border-color: #e6cbb0;
+  background: #fdf7f0;
   font-weight: 600;
 }
 

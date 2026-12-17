@@ -3,8 +3,14 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useFamilyStore } from '../stores/familyStore'
 import RecentSelect from './RecentSelect.vue'
 import StoryEditor from './StoryEditor.vue'
+import { createCharacterByName } from '../utils/familyActions'
 import { readRecentIds, rememberRecentIds } from '../utils/recentOptions'
-import { BIRTH_TAG, MOVE_TAG, getStoryTimestamp } from '../utils/storyContent'
+import {
+  BIRTH_TAG,
+  MOVE_TAG,
+  RENOVATION_TAG,
+  getStoryTimestamp,
+} from '../utils/storyContent'
 
 const props = defineProps({
   story: { type: Object, default: null },
@@ -27,12 +33,14 @@ const form = reactive({
   characterIds: [],
   houseAddress: '',
   houseName: '',
+  renovationId: '',
 })
 
 const tagOptions = [
   BIRTH_TAG,
   '第一代',
   MOVE_TAG,
+  RENOVATION_TAG,
   '成长',
   '事业',
   '家庭',
@@ -41,9 +49,45 @@ const tagOptions = [
 ]
 
 const isMoving = computed(() => form.tags.includes(MOVE_TAG))
+const isRenovating = computed(() => form.tags.includes(RENOVATION_TAG))
 
 const houseOptions = computed(() =>
   Array.isArray(store.houses) ? store.houses : [],
+)
+
+const renovationOptions = computed(() => {
+  const list = Array.isArray(store.houseRenovations)
+    ? store.houseRenovations
+    : []
+  return list.map((reno) => {
+    const house = houseOptions.value.find(
+      (item) => item.id === reno.parentAddressId,
+    )
+    const name =
+      reno.name?.trim() ||
+      reno.houseName ||
+      house?.name ||
+      reno.address ||
+      house?.address ||
+      '未命名装修'
+    const address = reno.address || house?.address || ''
+    const date = reno.date || ''
+    return {
+      value: reno.id,
+      label: name,
+      info: [address, date].filter(Boolean).join(' · '),
+      name,
+      address,
+      date,
+      houseId: reno.parentAddressId || house?.id || '',
+    }
+  })
+})
+
+const linkedRenovation = computed(
+  () =>
+    renovationOptions.value.find((item) => item.value === form.renovationId) ??
+    null,
 )
 
 const memberOptions = computed(() =>
@@ -52,6 +96,14 @@ const memberOptions = computed(() =>
     label: member.name,
   })),
 )
+
+const handleCreateMember = (name) => {
+  const character = createCharacterByName(store, name)
+  if (!character) return
+  form.characterIds = [
+    ...new Set([...(form.characterIds ?? []), character.id]),
+  ]
+}
 
 const recentHouseIds = ref(readRecentIds('story-house'))
 
@@ -129,6 +181,14 @@ const moveFieldValidator = (message) => (rule, value, callback) => {
   callback()
 }
 
+const renovationFieldValidator = (rule, value, callback) => {
+  if (isRenovating.value && !String(value ?? '').trim()) {
+    callback(new Error('请选择装修后的房子'))
+    return
+  }
+  callback()
+}
+
 const rules = {
   timeLabel: [{ required: true, message: '请输入时间标签', trigger: 'blur' }],
   content: [{ validator: contentValidator, trigger: 'change' }],
@@ -137,6 +197,9 @@ const rules = {
   ],
   houseName: [
     { validator: moveFieldValidator('请输入房子名称'), trigger: 'blur' },
+  ],
+  renovationId: [
+    { validator: renovationFieldValidator, trigger: 'change' },
   ],
 }
 
@@ -157,6 +220,7 @@ watch(
       characterIds: [...(story?.characterIds ?? [])],
       houseAddress: story?.houseAddress ?? linked?.address ?? '',
       houseName: story?.houseName ?? linked?.name ?? '',
+      renovationId: story?.renovationId ?? '',
     })
     formRef.value?.clearValidate()
   },
@@ -182,6 +246,11 @@ const handleSubmit = async () => {
   let houseId = ''
   let houseAddress = ''
   let houseName = ''
+  let renovationId = ''
+  let renovationName = ''
+  let renovationAddress = ''
+  let renovationHouseId = ''
+  let renovationDate = ''
 
   if (isMoving.value) {
     houseAddress = form.houseAddress.trim()
@@ -216,6 +285,23 @@ const handleSubmit = async () => {
     }
   }
 
+  if (isRenovating.value) {
+    const linked = linkedRenovation.value
+    if (linked) {
+      renovationId = linked.value
+      renovationName = linked.name
+      renovationAddress = linked.address
+      renovationHouseId = linked.houseId
+      renovationDate = linked.date
+    } else if (props.story?.renovationId === form.renovationId) {
+      renovationId = form.renovationId
+      renovationName = props.story?.renovationName ?? ''
+      renovationAddress = props.story?.renovationAddress ?? ''
+      renovationHouseId = props.story?.renovationHouseId ?? ''
+      renovationDate = props.story?.renovationDate ?? ''
+    }
+  }
+
   emit('submit', {
     ...props.story,
     id:
@@ -230,6 +316,11 @@ const handleSubmit = async () => {
     houseId,
     houseAddress,
     houseName,
+    renovationId,
+    renovationName,
+    renovationAddress,
+    renovationHouseId,
+    renovationDate,
     createdAt,
   })
   visible.value = false
@@ -334,6 +425,46 @@ const handleSubmit = async () => {
         </el-form-item>
       </template>
 
+      <template v-if="isRenovating">
+        <el-form-item label="装修后的房子" prop="renovationId">
+          <el-select
+            v-model="form.renovationId"
+            filterable
+            clearable
+            :disabled="!renovationOptions.length"
+            placeholder="选择一条装修记录"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="item in renovationOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            >
+              <div class="reno-option">
+                <span class="reno-option-name">{{ item.label }}</span>
+                <span v-if="item.info" class="reno-option-info">
+                  {{ item.info }}
+                </span>
+              </div>
+            </el-option>
+          </el-select>
+          <p class="member-hint">
+            {{
+              linkedRenovation
+                ? `已关联装修后的房子：${linkedRenovation.name}${
+                    linkedRenovation.address
+                      ? `（${linkedRenovation.address}）`
+                      : ''
+                  }`
+                : renovationOptions.length
+                  ? '选择一条装修记录，把这段故事与装修后的房子连接起来。'
+                  : '还没有装修记录，请先在住址页面为住址添加装修记录。'
+            }}
+          </p>
+        </el-form-item>
+      </template>
+
       <el-form-item label="相关成员">
         <RecentSelect
           v-model="form.characterIds"
@@ -341,10 +472,13 @@ const handleSubmit = async () => {
           recent-key="story-members"
           multiple
           clearable
+          creatable
+          person-batch
           placeholder="选择与这段故事相关的成员，输入姓名可搜索"
+          @create="handleCreateMember"
         />
         <p class="member-hint">
-          关联后，该故事会同步显示在这些成员的个人日志中；输入 姓名 可在正文中链接人物。
+          关联后，该故事会同步显示在这些成员的个人日志中。<br>输入不存在的姓名（如 小明·莫里 ），回车可直接创建人物。<br>输入@姓，可选择该姓氏下所有在世的成员。<br>输入@姓名，可选择该角色所有在世的直系亲属（包括配偶、父母、子女及祖辈、孙辈） 
         </p>
       </el-form-item>
     </el-form>
@@ -362,6 +496,18 @@ const handleSubmit = async () => {
   margin: 6px 0 0;
   font-size: 12px;
   line-height: 1.5;
+  color: #a8b0bd;
+}
+
+.reno-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reno-option-info {
+  font-size: 12px;
   color: #a8b0bd;
 }
 </style>

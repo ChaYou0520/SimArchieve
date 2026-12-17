@@ -246,9 +246,19 @@ const resetAll = async () => {
 }
 
 .option-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   border: 1px solid #eef0f4;
   border-radius: 16px;
   box-shadow: 0 6px 18px rgba(31, 45, 61, 0.06);
+}
+
+.option-card :deep(.el-card__body) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .theme-card {
@@ -346,6 +356,7 @@ const resetAll = async () => {
 
 .option-tags {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
   align-items: center;
   align-content: flex-start;
@@ -385,7 +396,8 @@ const resetAll = async () => {
 .option-add {
   display: flex;
   gap: 8px;
-  margin-top: 14px;
+  margin-top: auto;
+  padding-top: 14px;
 }
 
 .option-add :deep(.el-input) {

@@ -2,12 +2,15 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useFamilyStore } from '../stores/familyStore'
+import { getFamilyMemberIds } from '../utils/familyTreeLayout'
 import {
   RELATION_TYPE_GROUPS,
   findRelationship,
   getParentIds,
   getRelationLabel,
+  hasOtherCreator,
   isDirectedRelation,
+  isRobot,
   relationTypeForDirection,
 } from '../utils/relations'
 import { getBirthTimes } from '../utils/storyContent'
@@ -33,6 +36,16 @@ const relationships = computed(() =>
   Array.isArray(store.relationships) ? store.relationships : [],
 )
 const birthTimes = computed(() => getBirthTimes(store.stories ?? []))
+const familyMemberIds = computed(() =>
+  getFamilyMemberIds(store.characters, relationships.value, store.siteConfig),
+)
+const relationTypeGroups = computed(() => {
+  const hasRobot = isRobot(fromCharacter.value) || isRobot(toCharacter.value)
+  return RELATION_TYPE_GROUPS.filter(
+    (group) => !group.plumbotOnly || hasRobot,
+  )
+})
+
 const existing = computed(() => {
   const found = findRelationship(relationships.value, props.fromId, props.toId)
   // A reverse crush belongs to the other person, so it is not this direction's relation.
@@ -47,6 +60,7 @@ const currentLabel = computed(() =>
         props.toId,
         relationships.value,
         birthTimes.value,
+        familyMemberIds.value,
       )
     : '',
 )
@@ -113,6 +127,17 @@ const syncParentLinks = (relationType) => {
 
 const saveRelationship = () => {
   if (!fromCharacter.value || !toCharacter.value || !type.value) return
+  if (
+    hasOtherCreator(
+      relationships.value,
+      type.value,
+      props.fromId,
+      props.toId,
+    )
+  ) {
+    ElMessage.warning('该创造物已有创造者，一个创造物只能有一个创造者')
+    return
+  }
   const rest = relationships.value.filter((relation) => !replacesEdge(relation))
   const label = customLabel.value.trim()
   store.relationships = [
@@ -166,7 +191,7 @@ const clearRelationship = () => {
           style="width: 100%"
         >
           <el-option-group
-            v-for="group in RELATION_TYPE_GROUPS"
+            v-for="group in relationTypeGroups"
             :key="group.label"
             :label="group.label"
           >

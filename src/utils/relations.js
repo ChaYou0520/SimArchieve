@@ -1,6 +1,6 @@
 import { toChineseNumber } from './chineseNumber'
 
-const stageOrder = ['婴儿', '幼儿', '儿童', '青年', '成年', '老年']
+const stageOrder = ['婴儿', '幼儿', '儿童', '青少年', '青年', '成年', '老年']
 
 export const getParentIds = (character) => {
   if (Array.isArray(character?.parentIds)) {
@@ -73,7 +73,64 @@ export const RELATION_TYPE_GROUPS = [
       { value: 'maternalAunt', label: '姨妈' },
     ],
   },
+  {
+    label: '创造关系',
+    plumbotOnly: true,
+    options: [
+      { value: 'creator', label: '创造者' },
+      { value: 'creation', label: '创造物' },
+    ],
+  },
 ]
+
+export const ROBOT_SPECIES = ['晶锥机器人', '模拟机器人']
+
+export const isRobot = (character) =>
+  ROBOT_SPECIES.includes(String(character?.species ?? '').trim())
+
+export const isPlumbot = (character) => isRobot(character)
+
+const creatorPairOfEdge = (edge) => {
+  if (edge?.type === 'creator') {
+    return { creatorId: edge.toId, creationId: edge.fromId }
+  }
+  if (edge?.type === 'creation') {
+    return { creatorId: edge.fromId, creationId: edge.toId }
+  }
+  return null
+}
+
+export const hasOtherCreator = (relationships, type, fromId, toId) => {
+  const pair =
+    type === 'creator'
+      ? { creatorId: toId, creationId: fromId }
+      : type === 'creation'
+        ? { creatorId: fromId, creationId: toId }
+        : null
+  if (!pair) return false
+  return (Array.isArray(relationships) ? relationships : []).some((edge) => {
+    const other = creatorPairOfEdge(edge)
+    return (
+      other &&
+      other.creationId === pair.creationId &&
+      other.creatorId !== pair.creatorId
+    )
+  })
+}
+
+export const getCreatorId = (relationships, creationId) => {
+  for (const edge of Array.isArray(relationships) ? relationships : []) {
+    const pair = creatorPairOfEdge(edge)
+    if (pair && pair.creationId === creationId) return pair.creatorId
+  }
+  return ''
+}
+
+export const withoutCreatorEdges = (relationships, creationId) =>
+  (Array.isArray(relationships) ? relationships : []).filter((edge) => {
+    const pair = creatorPairOfEdge(edge)
+    return !pair || pair.creationId !== creationId
+  })
 
 const EXTRA_TYPE_LABELS = {
   nephew: '侄子',
@@ -254,6 +311,10 @@ export const reverseRelationType = (type, edgeFromCharacter) => {
     case 'maternalUncle':
     case 'maternalAunt':
       return byGender(edgeFromCharacter?.gender, 'maternalNephew', 'maternalNiece')
+    case 'creator':
+      return 'creation'
+    case 'creation':
+      return 'creator'
     default:
       return ''
   }
@@ -389,6 +450,71 @@ export const getPartnerIds = (characters, id, relationships) => {
   return [...ids].filter((partnerId) =>
     characters.some((person) => person.id === partnerId),
   )
+}
+
+const PARENT_EDGE_TYPES = new Set(['father', 'mother'])
+const CHILD_EDGE_TYPES = new Set(['son', 'daughter'])
+
+// 在世的直系亲属：配偶、父母、子女以及可追溯的祖辈和孙辈。
+export const getDirectRelativeIds = (
+  characters = [],
+  personId,
+  relationships = [],
+) => {
+  const all = Array.isArray(characters) ? characters.filter(Boolean) : []
+  const byId = new Map(all.map((person) => [person.id, person]))
+  if (!byId.has(personId)) return []
+  const edges = Array.isArray(relationships) ? relationships : []
+
+  const parentIdsOf = (id) => {
+    const ids = new Set(getParentIds(byId.get(id)))
+    const creatorId = getCreatorId(edges, id)
+    if (creatorId) ids.add(creatorId)
+    for (const edge of edges) {
+      if (!edge) continue
+      if (PARENT_EDGE_TYPES.has(edge.type) && edge.fromId === id) {
+        ids.add(edge.toId)
+      } else if (CHILD_EDGE_TYPES.has(edge.type) && edge.toId === id) {
+        ids.add(edge.fromId)
+      }
+    }
+    ids.delete(id)
+    return [...ids].filter((parentId) => byId.has(parentId))
+  }
+
+  const childrenOf = new Map(all.map((person) => [person.id, []]))
+  for (const person of all) {
+    for (const parentId of parentIdsOf(person.id)) {
+      const children = childrenOf.get(parentId)
+      if (children && !children.includes(person.id)) children.push(person.id)
+    }
+  }
+
+  const relatives = new Set()
+  const collect = (startIds, nextOf) => {
+    const queue = [...startIds]
+    const seen = new Set([personId])
+    while (queue.length) {
+      const current = queue.shift()
+      if (seen.has(current)) continue
+      seen.add(current)
+      relatives.add(current)
+      for (const nextId of nextOf(current)) {
+        if (!seen.has(nextId)) queue.push(nextId)
+      }
+    }
+  }
+
+  collect(parentIdsOf(personId), parentIdsOf)
+  collect(childrenOf.get(personId) ?? [], (id) => childrenOf.get(id) ?? [])
+  for (const partnerId of getPartnerIds(all, personId, edges)) {
+    relatives.add(partnerId)
+  }
+  relatives.delete(personId)
+  return [...relatives].filter((id) => {
+    const person = byId.get(id)
+    return person && !person.deceased
+  })
 }
 
 const siblingLabel = (target, reference, characters, birthTimes) => {
@@ -625,6 +751,7 @@ export const getRelationLabel = (
   toId,
   relationships = [],
   birthTimes = null,
+  familyMemberIds = null,
 ) => {
   if (!fromId || !toId || fromId === toId) return ''
 
@@ -730,6 +857,16 @@ export const getRelationLabel = (
 
   const grandchild = grandchildLabel(from, to, characters)
   if (grandchild) return grandchild
+
+  const fromRobot = isRobot(from)
+  const toRobot = isRobot(to)
+  const bothInFamily =
+    !familyMemberIds ||
+    (familyMemberIds.has(from.id) && familyMemberIds.has(to.id))
+  if (bothInFamily) {
+    if (fromRobot && !toRobot) return '家庭成员'
+    if (!fromRobot && toRobot) return `家庭${String(to.species).trim()}`
+  }
 
   return ''
 }

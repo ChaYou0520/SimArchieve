@@ -1,5 +1,6 @@
 export const BIRTH_TAG = '出生'
 export const MOVE_TAG = '迁居'
+export const RENOVATION_TAG = '装修'
 
 const BLOCKED_TAGS = new Set([
   'script',

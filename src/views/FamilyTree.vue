@@ -21,6 +21,7 @@ import {
   ALL_FAMILY_KEY,
   buildFamilyTreeLayout,
   getFamilyBloodIds,
+  getFamilyMemberIds,
   getFamilyTreeCatalog,
 } from '../utils/familyTreeLayout'
 import { getGenerationHeads } from '../utils/familyHeads'
@@ -29,6 +30,7 @@ import {
   getPartnerIds,
   getRelationLabel,
   getSurname,
+  isRobot,
 } from '../utils/relations'
 import { getBirthTimes } from '../utils/storyContent'
 import { toChineseNumber } from '../utils/chineseNumber'
@@ -88,6 +90,9 @@ const mainBloodIds = computed(() =>
 )
 const familyCatalog = computed(() =>
   getFamilyTreeCatalog(store.characters, relationships.value, store.siteConfig),
+)
+const familyMemberIds = computed(() =>
+  getFamilyMemberIds(store.characters, relationships.value, store.siteConfig),
 )
 const mainFamily = computed(
   () => familyCatalog.value.find((family) => family.isMain) ?? null,
@@ -184,22 +189,28 @@ const handleGlobalKeydown = (event) => {
 const relationHint = (card) => {
   if (!selectedId.value || hoveredId.value !== card.id) return ''
   if (selectedId.value === card.id) return ''
-  return (
-    getRelationLabel(
-      store.characters,
-      selectedId.value,
-      card.id,
-      relationships.value,
-      birthTimes.value,
-    ) || '族亲'
+  const label = getRelationLabel(
+    store.characters,
+    selectedId.value,
+    card.id,
+    relationships.value,
+    birthTimes.value,
+    familyMemberIds.value,
   )
+  if (label) return label
+  const selected = characterById.value.get(selectedId.value)
+  const target = characterById.value.get(card.id)
+  if (isRobot(selected) || isRobot(target)) return ''
+  return '族亲'
 }
 
-const nodeTagText = (card) =>
-  relationHint(card) ||
-  (characterById.value.get(card.id)?.deceased
-    ? '已故'
-    : card.ageStage || '成员')
+const nodeTagText = (card) => {
+  if (relationHint(card)) return relationHint(card)
+  const person = characterById.value.get(card.id)
+  if (person?.deceased) return '已故'
+  if (isRobot(person) && person?.quality) return `品质${person.quality}级`
+  return card.ageStage || '成员'
+}
 
 const generationHeads = computed(() => getGenerationHeads(store.siteConfig))
 
@@ -591,17 +602,6 @@ const fitView = (withZoom = false) => {
   pan.value = { x, y: 24 - bounds.minY * scale }
 }
 
-const centerCardInView = (id) => {
-  const wrap = wrapRef.value
-  const card = layout.value.cards.find((item) => item.id === id)
-  if (!wrap || !card) return
-  const rect = wrap.getBoundingClientRect()
-  pan.value = {
-    x: rect.width / 2 - (card.x + card.width / 2) * zoom.value,
-    y: rect.height / 2 - (card.y + card.height / 2) * zoom.value,
-  }
-}
-
 const applyZoom = (next, anchor = null) => {
   const wrap = wrapRef.value
   if (!wrap) return
@@ -699,7 +699,8 @@ onBeforeUnmount(() => {
 
 watch(
   () => [layout.value.width, layout.value.height],
-  () => {
+  ([width, height], [oldWidth, oldHeight]) => {
+    if (width === oldWidth && height === oldHeight) return
     if (cardDrag) return
     nextTick(() => {
       if (!cardDrag) fitView(false)
@@ -709,11 +710,6 @@ watch(
 
 watch(treeFocusId, () => {
   nextTick(() => fitView(true))
-})
-
-watch(selectedId, (id) => {
-  if (!id) return
-  nextTick(() => centerCardInView(id))
 })
 
 watch(
@@ -747,11 +743,11 @@ watch(
         >
           恢复自动布局
         </el-button>
-        <el-button type="danger" plain round @click="removeSelectedCharacter">
-          删除人物
-        </el-button>
         <el-button type="primary" plain round @click="openAdd">
           添加人物
+        </el-button>
+        <el-button type="danger" plain round @click="removeSelectedCharacter">
+          删除人物
         </el-button>
       </div>
     </header>
@@ -929,8 +925,11 @@ watch(
           >
             <el-avatar
               :size="44"
+              class="person-avatar"
+              :class="{ 'is-family-head': isFamilyHead(card) }"
               :src="getProfilePhoto(characterById.get(card.id))"
               :style="getAvatarStyle(card.name)"
+              :title="isFamilyHead(card) ? familyHeadTitle(card) : undefined"
             >
               {{ card.name?.[0] }}
             </el-avatar>
@@ -948,13 +947,6 @@ watch(
                 {{ nodeTagText(card) }}
               </el-tag>
             </div>
-            <span
-              v-if="isFamilyHead(card)"
-              class="head-badge"
-              :title="familyHeadTitle(card)"
-            >
-              家主
-            </span>
           </div>
         </div>
 
@@ -1497,6 +1489,13 @@ watch(
   -webkit-user-drag: none;
 }
 
+.person-card :deep(.person-avatar.is-family-head) {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 4px var(--sa-accent),
+    0 0 0 6px var(--sa-accent-ring);
+}
+
 .person-card.is-selected {
   border-color: var(--sa-accent-border-hover);
   background: var(--sa-accent-surface);
@@ -1544,7 +1543,11 @@ watch(
 .person-tag {
   flex: none;
   justify-content: center;
-  width: 66px;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   --el-tag-text-color: var(--sa-accent);
   --el-tag-border-color: var(--sa-accent-border);
   background: var(--sa-accent-surface);
@@ -1560,26 +1563,6 @@ watch(
     var(--sa-accent-tab-end)
   );
   font-weight: 600;
-}
-
-.head-badge {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  padding: 1px 7px;
-  border: 1px solid var(--sa-accent-border);
-  border-radius: 999px;
-  background: linear-gradient(
-    135deg,
-    var(--sa-hero-bg-start),
-    var(--sa-accent-surface)
-  );
-  color: var(--sa-accent);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 16px;
-  letter-spacing: 0.04em;
-  pointer-events: none;
 }
 
 .tree-toolbar {

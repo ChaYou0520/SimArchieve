@@ -5,11 +5,16 @@ import PhotoCropper from './PhotoCropper.vue'
 import RecentSelect from './RecentSelect.vue'
 import RelationshipForm from './RelationshipForm.vue'
 import { useFamilyStore } from '../stores/familyStore'
+import { createCharacterByName } from '../utils/familyActions'
+import { getFamilyMemberIds } from '../utils/familyTreeLayout'
 import {
   RELATION_TYPE_LABELS,
+  getCreatorId,
   getParentIds,
   getRelationLabel,
   getSurname,
+  isRobot,
+  withoutCreatorEdges,
 } from '../utils/relations'
 import { toChineseNumber } from '../utils/chineseNumber'
 import {
@@ -36,6 +41,9 @@ const form = reactive({
   surname: '',
   gender: '',
   ageStage: '',
+  quality: null,
+  creatorId: '',
+  species: '人类',
   deceased: false,
   zodiac: '',
   fatherName: '',
@@ -78,10 +86,13 @@ const displayName = computed(() =>
     .join('·'),
 )
 
+const isRobotCharacter = computed(() => isRobot(form))
+
 const photoKeyByStage = {
   婴儿: 'child',
-  幼儿: 'child',
+  幼儿: 'toddler',
   儿童: 'child',
+  青少年: 'adolescent',
   青年: 'teen',
   成年: 'adult',
   老年: 'elder',
@@ -126,7 +137,21 @@ const genderOptions = [
   { label: '男', value: 'male' },
   { label: '女', value: 'female' },
 ]
-const ageStageOptions = ['婴儿', '幼儿', '儿童', '青年', '成年', '老年']
+const ageStageOptions = [
+  '婴儿',
+  '幼儿',
+  '儿童',
+  '青少年',
+  '青年',
+  '成年',
+  '老年',
+]
+const qualityOptions = Array.from({ length: 10 }, (_, index) => index + 1)
+
+const parseQuality = (value) => {
+  const number = Number(value)
+  return Number.isInteger(number) && number >= 1 && number <= 10 ? number : null
+}
 
 const profileOptions = computed(() => getProfileOptions(store.siteConfig))
 
@@ -315,6 +340,10 @@ const relationEdges = computed(() =>
 
 const birthTimes = computed(() => getBirthTimes(store.stories ?? []))
 
+const familyMemberIds = computed(() =>
+  getFamilyMemberIds(store.characters, relationEdges.value, store.siteConfig),
+)
+
 const characterRelations = computed(() => {
   const id = props.character?.id
   if (!id) return []
@@ -330,6 +359,7 @@ const characterRelations = computed(() => {
       otherId,
       relationEdges.value,
       birthTimes.value,
+      familyMemberIds.value,
     )
     rows.push({
       edgeId: edge.id,
@@ -350,6 +380,8 @@ const relationTargets = computed(() =>
   store.characters.filter((item) => item.id !== props.character?.id),
 )
 
+const creatorOptions = computed(() => relationTargets.value)
+
 const relationTargetOptions = computed(() =>
   relationTargets.value.map((person) => ({
     value: person.id,
@@ -361,6 +393,11 @@ const openRelationEditor = (targetId) => {
   if (!props.character?.id || !targetId) return
   relationTargetId.value = targetId
   relationVisible.value = true
+}
+
+const handleCreateRelationTarget = (name) => {
+  const character = createCharacterByName(store, name)
+  if (character) relationTargetId.value = character.id
 }
 
 const removeRelation = async (row) => {
@@ -431,10 +468,27 @@ const normalizeParentField = (field) => {
   form[field] = matched?.name ?? keyword
 }
 
-const rules = {
+const rules = computed(() => ({
   givenName: [{ required: true, message: '请输入名字', trigger: 'blur' }],
   gender: [{ required: true, message: '请选择性别', trigger: 'change' }],
-  ageStage: [{ required: true, message: '请选择年龄阶段', trigger: 'change' }],
+  ...(isRobotCharacter.value
+    ? {
+        quality: [
+          { required: true, message: '请选择品质', trigger: 'change' },
+        ],
+      }
+    : {
+        ageStage: [
+          { required: true, message: '请选择年龄阶段', trigger: 'change' },
+        ],
+      }),
+}))
+
+const speciesFromParents = (parents) => {
+  const mother = parents.find((person) => person.gender === 'female')
+  const source = mother ?? parents[0]
+  const species = String(source?.species ?? '').trim()
+  return species || '人类'
 }
 
 watch(
@@ -457,6 +511,9 @@ watch(
         surname: getSurname(surnameSource),
         gender: '',
         ageStage: '',
+        quality: null,
+        creatorId: '',
+        species: speciesFromParents(parents),
         deceased: false,
         zodiac: '',
         ...parentNamesFromIds(parentIds),
@@ -484,6 +541,7 @@ watch(
       return
     }
     const parentIds = getParentIds(character)
+    const parents = parentIds.map((id) => findCharacter(id)).filter(Boolean)
     const parsedName = splitName(character.name)
     const hasStoredName = Boolean(character.givenName || character.surname)
     Object.assign(form, {
@@ -493,6 +551,9 @@ watch(
       surname: hasStoredName ? (character.surname ?? '') : parsedName.surname,
       gender: character.gender ?? '',
       ageStage: character.ageStage ?? '',
+      quality: parseQuality(character.quality),
+      creatorId: getCreatorId(store.relationships, character.id),
+      species: character.species || speciesFromParents(parents),
       deceased: character.deceased ?? false,
       zodiac: character.zodiac ?? '',
       ...parentNamesFromIds(parentIds),
@@ -538,35 +599,63 @@ const handleSubmit = async () => {
   dedupeTraitFields()
   normalizeCareerSelection()
   syncCareerTitle()
-  const unmatched = [form.fatherName, form.motherName].filter(
-    (name) => name?.trim() && !resolveParentId(name),
-  )
+  const unmatched = isRobotCharacter.value
+    ? []
+    : [form.fatherName, form.motherName].filter(
+        (name) => name?.trim() && !resolveParentId(name),
+      )
   if (unmatched.length) {
     ElMessage.warning(`未找到成员：${unmatched.join('、')}，将忽略该父母`)
   }
-  const parentIds = [
-    ...new Set(
-      [resolveParentId(form.fatherName), resolveParentId(form.motherName)].filter(
-        Boolean,
-      ),
-    ),
-  ]
+  const parentIds = isRobotCharacter.value
+    ? []
+    : [
+        ...new Set(
+          [
+            resolveParentId(form.fatherName),
+            resolveParentId(form.motherName),
+          ].filter(Boolean),
+        ),
+      ]
   const { availablePoints: _removedPoints, ...baseCharacter } =
     props.character ?? {}
   const givenName = form.givenName.trim()
   const surname = form.surname.trim()
+  const characterId =
+    props.character?.id ??
+    `char-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  if (isRobotCharacter.value) {
+    const creatorId =
+      form.creatorId &&
+      form.creatorId !== characterId &&
+      store.characters.some((item) => item.id === form.creatorId)
+        ? form.creatorId
+        : ''
+    const rest = withoutCreatorEdges(store.relationships, characterId)
+    store.relationships = creatorId
+      ? [
+          ...rest,
+          {
+            id: `rel-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            fromId: characterId,
+            toId: creatorId,
+            type: 'creator',
+          },
+        ]
+      : rest
+  }
   emit('submit', {
     ...baseCharacter,
-    id:
-      props.character?.id ??
-      `char-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    id: characterId,
     parentIds,
     parentId: parentIds[0] ?? null,
     name: [givenName, surname].filter(Boolean).join('·'),
     givenName,
     surname,
     gender: form.gender,
-    ageStage: form.ageStage,
+    ageStage: isRobotCharacter.value ? '' : form.ageStage,
+    quality: isRobotCharacter.value ? parseQuality(form.quality) : null,
+    species: (form.species ?? '').trim(),
     deceased: form.deceased,
     zodiac: form.zodiac,
     birthRank: form.birthRank ?? 1,
@@ -642,7 +731,21 @@ const handleSubmit = async () => {
         </el-select>
       </el-form-item>
 
-      <el-form-item label="年龄阶段" prop="ageStage">
+      <el-form-item v-if="isRobotCharacter" label="品质" prop="quality">
+        <el-select
+          v-model="form.quality"
+          placeholder="选择品质（1-10级）"
+          style="width: 100%"
+        >
+          <el-option
+            v-for="level in qualityOptions"
+            :key="level"
+            :label="`${level}级`"
+            :value="level"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item v-else label="年龄阶段" prop="ageStage">
         <el-select
           v-model="form.ageStage"
           placeholder="选择年龄阶段"
@@ -653,6 +756,23 @@ const handleSubmit = async () => {
             :key="stage"
             :label="stage"
             :value="stage"
+          />
+        </el-select>
+      </el-form-item>
+
+      <el-form-item label="种族">
+        <el-select
+          v-model="form.species"
+          placeholder="选择种族"
+          filterable
+          clearable
+          style="width: 100%"
+        >
+          <el-option
+            v-for="species in profileOptions.species"
+            :key="species"
+            :label="species"
+            :value="species"
           />
         </el-select>
       </el-form-item>
@@ -782,7 +902,7 @@ const handleSubmit = async () => {
         </div>
       </el-form-item>
 
-      <el-row :gutter="16">
+      <el-row v-if="!isRobotCharacter" :gutter="16">
         <el-col :span="12">
           <el-form-item label="爸爸">
             <el-autocomplete
@@ -810,6 +930,23 @@ const handleSubmit = async () => {
           </el-form-item>
         </el-col>
       </el-row>
+
+      <el-form-item v-if="isRobotCharacter" label="创造者">
+        <el-select
+          v-model="form.creatorId"
+          placeholder="选择创造者"
+          filterable
+          clearable
+          style="width: 100%"
+        >
+          <el-option
+            v-for="person in creatorOptions"
+            :key="person.id"
+            :label="person.name"
+            :value="person.id"
+          />
+        </el-select>
+      </el-form-item>
 
       <el-form-item v-if="character" label="人物关系">
         <div class="relation-field">
@@ -853,8 +990,10 @@ const handleSubmit = async () => {
               :options="relationTargetOptions"
               recent-key="character-relation-target"
               clearable
-              placeholder="选择另一位成员，输入姓名可搜索"
+              creatable
+              placeholder="选择另一位成员，输入姓名可搜索，回车创建"
               class="relation-target"
+              @create="handleCreateRelationTarget"
             />
             <el-button
               round
@@ -884,7 +1023,7 @@ const handleSubmit = async () => {
         </div>
       </el-form-item>
 
-      <el-form-item label="阶段照片">
+      <el-form-item v-if="!isRobotCharacter" label="阶段照片">
         <div class="photo-field">
           <div class="photo-preview">
             <img v-if="currentPhoto" :src="currentPhoto" alt="照片预览" />

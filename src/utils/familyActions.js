@@ -1,5 +1,50 @@
 import { getParentIds } from './relations'
 
+export const createCharacterByName = (store, rawName) => {
+  const name = String(rawName ?? '').trim()
+  if (!name) return null
+  const existing = store.characters.find((item) => item.name === name)
+  if (existing) return existing
+  const parts = name
+    .split('·')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  const givenName = parts[0] ?? name
+  const surname = parts.slice(1).join('·')
+  const character = {
+    id: `char-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    name: [givenName, surname].filter(Boolean).join('·'),
+    givenName,
+    surname,
+    gender: '',
+    ageStage: '',
+    quality: null,
+    species: '人类',
+    deceased: false,
+    birthRank: 1,
+    zodiac: '',
+    traits: [],
+    socialTraits: [],
+    academicTraits: [],
+    degree: '',
+    category: '',
+    branch: 'default',
+    level: 1,
+    title: '',
+    isRetired: false,
+    lifetimeRewards: [],
+    photos: {},
+    favorites: { color: '', food: '', music: '' },
+    lifetimeWish: '',
+    wishNote: '',
+    wishCompleted: false,
+    parentIds: [],
+    parentId: null,
+  }
+  store.characters.push(character)
+  return character
+}
+
 export const renameHeadReferences = (store, oldName, newName) => {
   if (!oldName || !newName || oldName === newName) return
   if (store.siteConfig.headOfFamily === oldName) {

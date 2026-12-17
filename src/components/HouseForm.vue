@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import imageCompression from 'browser-image-compression'
 import RecentSelect from './RecentSelect.vue'
 import { useFamilyStore } from '../stores/familyStore'
+import { createCharacterByName } from '../utils/familyActions'
 
 const props = defineProps({
   house: { type: Object, default: null },
@@ -23,10 +24,58 @@ const form = reactive({
   bedrooms: 0,
   livingRooms: 0,
   bathrooms: 0,
+  floors: 1,
+  floorPhotos: [],
+  floorLabels: [],
   memberIds: [],
   price: 0,
   photo: '',
 })
+
+const normalizeFloorPhotos = (photos, floors) => {
+  const count = Math.max(1, Number(floors) || 1)
+  const list = Array.isArray(photos) ? photos : []
+  return Array.from({ length: count }, (_, index) =>
+    typeof list[index] === 'string' ? list[index] : '',
+  )
+}
+
+const normalizeFloorLabels = (labels, floors) => {
+  const count = Math.max(1, Number(floors) || 1)
+  const list = Array.isArray(labels) ? labels : []
+  return Array.from({ length: count }, (_, index) =>
+    typeof list[index] === 'string' ? list[index].trim() : '',
+  )
+}
+
+const floorLabel = (index) =>
+  String(form.floorLabels[index] ?? '').trim() || `第${index + 1}层`
+
+const floorSlots = computed(() =>
+  Array.from(
+    { length: Math.max(1, Number(form.floors) || 1) },
+    (_, index) => index,
+  ),
+)
+
+watch(
+  () => form.floors,
+  (value) => {
+    const count = Math.max(1, Number(value) || 1)
+    if (form.floorPhotos.length < count) {
+      form.floorPhotos = [
+        ...form.floorPhotos,
+        ...Array(count - form.floorPhotos.length).fill(''),
+      ]
+    }
+    if (form.floorLabels.length < count) {
+      form.floorLabels = [
+        ...form.floorLabels,
+        ...Array(count - form.floorLabels.length).fill(''),
+      ]
+    }
+  },
+)
 
 const memberOptions = computed(() =>
   store.characters.map((member) => ({
@@ -34,6 +83,12 @@ const memberOptions = computed(() =>
     label: member.name,
   })),
 )
+
+const handleCreateMember = (name) => {
+  const character = createCharacterByName(store, name)
+  if (!character) return
+  form.memberIds = [...new Set([...(form.memberIds ?? []), character.id])]
+}
 
 const rules = {
   address: [
@@ -81,6 +136,36 @@ const removePhoto = () => {
   form.photo = ''
 }
 
+const compressingFloor = ref(-1)
+
+const handleFloorPhotoChange = async (uploadFile, index) => {
+  const file = uploadFile?.raw
+  if (!file) return
+  if (!file.type.startsWith('image/')) {
+    ElMessage.warning('请选择图片文件')
+    return
+  }
+  compressingFloor.value = index
+  try {
+    const compressed = await imageCompression(file, compressionOptions)
+    const dataUrl = await blobToDataUrl(compressed)
+    const photos = [...form.floorPhotos]
+    while (photos.length <= index) photos.push('')
+    photos[index] = dataUrl
+    form.floorPhotos = photos
+  } catch {
+    ElMessage.error('图片压缩失败，请更换图片重试')
+  } finally {
+    compressingFloor.value = -1
+  }
+}
+
+const removeFloorPhoto = (index) => {
+  const photos = [...form.floorPhotos]
+  photos[index] = ''
+  form.floorPhotos = photos
+}
+
 watch([visible, () => props.house], ([open, house]) => {
   if (!open) return
   Object.assign(form, {
@@ -89,10 +174,14 @@ watch([visible, () => props.house], ([open, house]) => {
     bedrooms: Number(house?.bedrooms) || 0,
     livingRooms: Number(house?.livingRooms) || 0,
     bathrooms: Number(house?.bathrooms) || 0,
+    floors: Math.max(1, Number(house?.floors) || 1),
+    floorPhotos: normalizeFloorPhotos(house?.floorPhotos, house?.floors),
+    floorLabels: normalizeFloorLabels(house?.floorLabels, house?.floors),
     memberIds: [...(house?.memberIds ?? [])],
     price: Number(house?.price) || 0,
     photo: house?.photo ?? '',
   })
+  compressingFloor.value = -1
   formRef.value?.clearValidate()
 })
 
@@ -103,6 +192,7 @@ const handleSubmit = async () => {
   } catch {
     return
   }
+  const floors = Math.max(1, Number(form.floors) || 1)
   const nextHouse = {
     ...props.house,
     id:
@@ -113,6 +203,9 @@ const handleSubmit = async () => {
     bedrooms: Number(form.bedrooms) || 0,
     livingRooms: Number(form.livingRooms) || 0,
     bathrooms: Number(form.bathrooms) || 0,
+    floors,
+    floorPhotos: normalizeFloorPhotos(form.floorPhotos, floors),
+    floorLabels: normalizeFloorLabels(form.floorLabels, floors),
     memberIds: [...form.memberIds],
     price: Number(form.price) || 0,
     photo: form.photo,
@@ -185,6 +278,18 @@ const handleSubmit = async () => {
         </div>
       </el-form-item>
 
+      <el-form-item label="层数">
+        <div class="floors-field">
+          <el-input-number
+            v-model="form.floors"
+            :min="1"
+            :max="20"
+            controls-position="right"
+          />
+          <span class="floors-unit">层</span>
+        </div>
+      </el-form-item>
+
       <el-form-item label="居住成员">
         <RecentSelect
           v-model="form.memberIds"
@@ -192,7 +297,10 @@ const handleSubmit = async () => {
           recent-key="house-members"
           multiple
           clearable
-          placeholder="选择居住在这里的成员，输入姓名可搜索"
+          creatable
+          person-batch
+          placeholder="选择居住在这里的成员，输入姓名可搜索，回车创建"
+          @create="handleCreateMember"
         />
       </el-form-item>
 
@@ -247,6 +355,61 @@ const handleSubmit = async () => {
             <p class="photo-hint">
               上传后自动压缩为最长边 800px、质量 0.85 的 Base64 图片。
             </p>
+          </div>
+        </div>
+      </el-form-item>
+
+      <el-form-item label="分层照片">
+        <div class="floor-photos">
+          <div
+            v-for="index in floorSlots"
+            :key="index"
+            class="floor-photo-item"
+          >
+            <el-input
+              v-model="form.floorLabels[index]"
+              size="small"
+              maxlength="20"
+              :placeholder="`第${index + 1}层`"
+              :aria-label="`第${index + 1}层名称`"
+              class="floor-photo-label"
+            />
+            <div class="floor-photo-frame">
+              <img
+                v-if="form.floorPhotos[index]"
+                :src="form.floorPhotos[index]"
+                :alt="`${floorLabel(index)}照片`"
+              />
+              <span v-else class="floor-photo-empty">暂无图片</span>
+            </div>
+            <div class="floor-photo-actions">
+              <el-upload
+                :auto-upload="false"
+                :show-file-list="false"
+                accept="image/*"
+                :disabled="compressingFloor !== -1"
+                :on-change="(file) => handleFloorPhotoChange(file, index)"
+              >
+                <el-button
+                  size="small"
+                  round
+                  :loading="compressingFloor === index"
+                  :disabled="
+                    compressingFloor !== -1 && compressingFloor !== index
+                  "
+                >
+                  {{ form.floorPhotos[index] ? '更换' : '上传' }}
+                </el-button>
+              </el-upload>
+              <el-button
+                v-if="form.floorPhotos[index]"
+                size="small"
+                round
+                @click="removeFloorPhoto(index)"
+              >
+                移除
+              </el-button>
+            </div>
           </div>
         </div>
       </el-form-item>
@@ -361,4 +524,82 @@ const handleSubmit = async () => {
   line-height: 1.6;
   color: #a8b0bd;
 }
+
+.floors-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.floors-field :deep(.el-input-number) {
+  width: 130px;
+}
+
+.floors-unit {
+  font-size: 13px;
+  color: #8a94a6;
+}
+
+.floor-photos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.floor-photo-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid #eef0f4;
+  border-radius: 12px;
+  background: #fafbfd;
+}
+
+.floor-photo-label :deep(.el-input__inner) {
+  font-weight: 600;
+  color: #5b6577;
+}
+
+.floor-photo-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #f5f7fa;
+}
+
+.floor-photo-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.floor-photo-empty {
+  font-size: 12px;
+  color: #a8b0bd;
+}
+
+.floor-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.floor-photo-actions :deep(.el-upload) {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+
+.floor-photo-actions :deep(.el-button) {
+  margin-left: 0;
+}
+
 </style>

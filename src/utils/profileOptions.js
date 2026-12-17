@@ -155,6 +155,23 @@ export const DEFAULT_PROFILE_OPTIONS = {
   ],
   lifetimeWish: Object.keys(LIFETIME_WISH_NOTES),
   degrees: ['商科', '科技', '理化与医学', '美术', '传媒', '体育'],
+  species: [
+    '人类',
+    '巫师',
+    '狼人',
+    '仙子',
+    '吸血鬼',
+    '僵尸',
+    '幽灵',
+    '精灵',
+    '人鱼',
+    '外星人',
+    '模拟机器人',
+    '晶锥机器人',
+    '木乃伊',
+    '假想朋友',
+    '死神',
+  ],
   favoriteColor: [],
   favoriteFood: [],
   favoriteMusic: [],
@@ -164,12 +181,17 @@ export const PROFILE_OPTION_GROUPS = [
   {
     key: 'traits',
     label: '特征',
-    hint: '普通、社交、学术特征共用的预设选项，仍可临时输入',
+    hint: '档案「特征」里的预设选项',
   },
   {
     key: 'degrees',
     label: '大学学位',
-    hint: '档案「大学学位」下拉框的选项',
+    hint: '档案「大学学位」里的预设选项',
+  },
+  {
+    key: 'species',
+    label: '种族',
+    hint: '档案「种族」里的预设选项',
   },
   {
     key: 'lifetimeRewards',
@@ -179,27 +201,27 @@ export const PROFILE_OPTION_GROUPS = [
   {
     key: 'lifetimeWish',
     label: '终生期望',
-    hint: '档案「终生期望」里的预设选项，仍可临时输入',
+    hint: '档案「终生期望」里的预设选项',
   },
   {
     key: 'zodiac',
     label: '星座',
-    hint: '档案「星座」下拉框的选项',
+    hint: '档案「星座」里的预设选项',
   },
   {
     key: 'favoriteColor',
     label: '喜好颜色',
-    hint: '档案「喜好颜色」的输入建议',
+    hint: '档案「喜好颜色」里的预设选项',
   },
   {
     key: 'favoriteFood',
     label: '喜好食物',
-    hint: '档案「喜好食物」的输入建议',
+    hint: '档案「喜好食物」里的预设选项',
   },
   {
     key: 'favoriteMusic',
     label: '喜好音乐',
-    hint: '档案「喜好音乐」的输入建议',
+    hint: '档案「喜好音乐」里的预设选项',
   },
 ]
 

@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 
 const mockData = {
   siteConfig: {
-    title: 'SimArchive',
+    title: 'The Sims3 Family Archives',
     map: '日落溪谷',
     familyName: '莫里家族',
     familyNames: {},
@@ -63,6 +63,7 @@ const mockData = {
       photo: '',
     },
   ],
+  houseRenovations: [],
 }
 
 export const useFamilyStore = defineStore('family', {

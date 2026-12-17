@@ -2,6 +2,8 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import HouseForm from '../components/HouseForm.vue'
+import RenovationCard from '../components/RenovationCard.vue'
+import RenovationForm from '../components/RenovationForm.vue'
 import RecentSelect from '../components/RecentSelect.vue'
 import { useFamilyStore } from '../stores/familyStore'
 import {
@@ -21,11 +23,18 @@ const houses = computed(() =>
 )
 
 const sequenceMap = computed(
-  () => new Map(houses.value.map((house, index) => [house.id, index + 1])),
+  () =>
+    new Map(
+      houses.value.map((house, index) => [
+        house.id,
+        houses.value.length - index,
+      ]),
+    ),
 )
 const sequenceOf = (house) => sequenceMap.value.get(house.id) ?? 0
 
 onMounted(() => {
+  if (!Array.isArray(store.houseRenovations)) store.houseRenovations = []
   normalizeHouseSequence(store.houses)
 })
 
@@ -50,7 +59,190 @@ const roomSummary = (house) => {
   if (Number(house.bedrooms) > 0) parts.push(`${house.bedrooms}室`)
   if (Number(house.livingRooms) > 0) parts.push(`${house.livingRooms}厅`)
   if (Number(house.bathrooms) > 0) parts.push(`${house.bathrooms}卫`)
+  if (Number(house.floors) > 0) parts.push(`${house.floors}层`)
   return parts.join(' ')
+}
+
+const floorPhotoEntries = (house) => {
+  const photos = Array.isArray(house?.floorPhotos) ? house.floorPhotos : []
+  const labels = Array.isArray(house?.floorLabels) ? house.floorLabels : []
+  return photos
+    .map((photo, index) => {
+      const raw = labels[index]
+      const label =
+        typeof raw === 'string' && raw.trim()
+          ? raw.trim()
+          : `第${index + 1}层`
+      return { index, photo, label }
+    })
+    .filter((entry) => Boolean(entry.photo))
+}
+
+const floorPhotoPreviews = (house) =>
+  floorPhotoEntries(house).map((entry) => entry.photo)
+
+const renovationList = computed(() =>
+  Array.isArray(store.houseRenovations) ? store.houseRenovations : [],
+)
+
+const houseMap = computed(
+  () => new Map(houses.value.map((house) => [house.id, house])),
+)
+
+const houseForRenovation = (reno) =>
+  houseMap.value.get(reno?.parentAddressId) ?? null
+
+const renovationGroups = computed(() => {
+  const byHouse = new Map()
+  for (const house of houses.value) byHouse.set(house.id, [])
+  const orphans = []
+
+  renovationList.value.forEach((reno, index) => {
+    const item = { reno, index }
+    const group = byHouse.get(reno.parentAddressId)
+    if (group) group.push(item)
+    else orphans.push(item)
+  })
+
+  const ascending = (a, b) =>
+    (Number(a.reno.createdAt) || 0) - (Number(b.reno.createdAt) || 0) ||
+    a.index - b.index
+  const descending = (a, b) => ascending(b, a)
+
+  const numbers = new Map()
+  for (const [houseId, items] of byHouse) {
+    items
+      .slice()
+      .sort(ascending)
+      .forEach((item, index) => numbers.set(item.reno.id, index + 1))
+    byHouse.set(
+      houseId,
+      items.slice().sort(descending).map((item) => item.reno),
+    )
+  }
+
+  const orphanAsc = orphans.slice().sort(ascending)
+  orphanAsc.forEach((item, index) => numbers.set(item.reno.id, index + 1))
+
+  return {
+    map: byHouse,
+    orphans: orphans.slice().sort(descending).map((item) => item.reno),
+    numbers,
+  }
+})
+
+const renovationsOf = (house) =>
+  renovationGroups.value.map.get(house.id) ?? []
+
+const orphanRenovations = computed(() => renovationGroups.value.orphans)
+
+const renovationNumber = (reno) =>
+  renovationGroups.value.numbers.get(reno.id) ?? 0
+
+const timelineEntries = computed(() => {
+  const entries = []
+  for (const house of houses.value) {
+    for (const reno of renovationsOf(house)) {
+      entries.push({
+        type: 'renovation',
+        key: `reno-${reno.id}`,
+        renovation: reno,
+      })
+    }
+    entries.push({ type: 'house', key: `house-${house.id}`, house })
+  }
+  for (const reno of orphanRenovations.value) {
+    entries.push({
+      type: 'renovation',
+      key: `reno-${reno.id}`,
+      renovation: reno,
+    })
+  }
+  return entries
+})
+
+const timelineTimestamp = (item) => {
+  if (item.type === 'renovation') {
+    const reno = item.renovation
+    return reno.date || formatDate(reno.createdAt) || '装修记录'
+  }
+  return (
+    formatDate(getHouseTimestamp(item.house)) ||
+    item.house.period ||
+    '既往住址'
+  )
+}
+
+const showRenoForm = ref(false)
+const editingReno = ref(null)
+const renoFormHouse = ref(null)
+
+const openRenoCreate = (house) => {
+  editingReno.value = null
+  renoFormHouse.value = house
+  showRenoForm.value = true
+}
+
+const openRenoCreateFromRenovation = (reno) => {
+  const house = houseForRenovation(reno)
+  editingReno.value = null
+  renoFormHouse.value =
+    house ?? {
+      id: reno?.parentAddressId ?? '',
+      name: reno?.houseName ?? '',
+      address: reno?.address ?? '',
+      memberIds: [],
+    }
+  showRenoForm.value = true
+}
+
+const openRenoEdit = (reno) => {
+  editingReno.value = reno
+  renoFormHouse.value = houseForRenovation(reno)
+  showRenoForm.value = true
+}
+
+const saveRenovation = (payload) => {
+  if (!Array.isArray(store.houseRenovations)) store.houseRenovations = []
+  const list = store.houseRenovations
+  if (editingReno.value) {
+    const index = list.findIndex((item) => item.id === editingReno.value.id)
+    const next = {
+      ...payload,
+      id: editingReno.value.id,
+      createdAt: editingReno.value.createdAt ?? Date.now(),
+    }
+    if (index === -1) list.push(next)
+    else list.splice(index, 1, next)
+    ElMessage.success('装修记录已更新')
+  } else {
+    list.push({
+      ...payload,
+      id: `reno-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: Date.now(),
+    })
+    ElMessage.success('装修记录已添加')
+  }
+  editingReno.value = null
+  renoFormHouse.value = null
+}
+
+const removeRenovation = async (reno) => {
+  try {
+    await ElMessageBox.confirm('确定删除这条装修记录吗？', '删除装修记录', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  const index = store.houseRenovations.findIndex(
+    (item) => item.id === reno.id,
+  )
+  if (index === -1) return
+  store.houseRenovations.splice(index, 1)
+  ElMessage.success('装修记录已删除')
 }
 
 const openCreate = () => {
@@ -75,32 +267,71 @@ const saveHouse = (house) => {
     story.houseName = house.name
   }
 
+  if (Array.isArray(store.houseRenovations)) {
+    for (const reno of store.houseRenovations) {
+      if (reno.parentAddressId !== house.id) continue
+      reno.address = house.address
+      reno.houseName = house.name
+    }
+  }
+
   ElMessage.success(index === -1 ? '住址已添加' : '住址已更新')
   editingHouse.value = null
 }
 
 const removeHouse = async (house) => {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除住址「${house.name || house.address}」吗？`,
-      '删除住址',
-      {
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-      },
-    )
-  } catch {
-    return
+  const related = renovationList.value.filter(
+    (reno) => reno.parentAddressId === house.id,
+  )
+  let deleteRenovations = false
+  if (related.length) {
+    try {
+      await ElMessageBox.confirm(
+        `住址「${house.name || house.address}」下有 ${related.length} 条装修记录，是否一并删除？`,
+        '删除住址',
+        {
+          confirmButtonText: '一并删除',
+          cancelButtonText: '仅删除住址',
+          distinguishCancelAndClose: true,
+          type: 'warning',
+        },
+      )
+      deleteRenovations = true
+    } catch (action) {
+      if (action !== 'cancel') return
+    }
+  } else {
+    try {
+      await ElMessageBox.confirm(
+        `确定删除住址「${house.name || house.address}」吗？`,
+        '删除住址',
+        {
+          confirmButtonText: '删除',
+          cancelButtonText: '取消',
+          type: 'warning',
+        },
+      )
+    } catch {
+      return
+    }
   }
   const index = store.houses.findIndex((item) => item.id === house.id)
   if (index === -1) return
   store.houses.splice(index, 1)
+  if (deleteRenovations) {
+    store.houseRenovations = renovationList.value.filter(
+      (reno) => reno.parentAddressId !== house.id,
+    )
+  }
   normalizeHouseSequence(store.houses)
   for (const story of store.stories) {
     if (story.houseId === house.id) story.houseId = ''
   }
-  ElMessage.success('住址已删除')
+  ElMessage.success(
+    deleteRenovations && related.length
+      ? '住址及关联装修记录已删除'
+      : '住址已删除',
+  )
 }
 
 const showOrderForm = ref(false)
@@ -116,7 +347,7 @@ const houseLabel = (house) =>
 const orderOptions = computed(() =>
   houses.value.map((house, index) => ({
     house,
-    sequence: index + 1,
+    sequence: houses.value.length - index,
   })),
 )
 
@@ -189,7 +420,7 @@ const moveHouse = () => {
   assignHouseSequence(display.slice().reverse())
   showOrderForm.value = false
   ElMessage.success(
-    `已将「${houseLabel(movedHouse)}」移动到第 ${insertIndex + 1} 处`,
+    `已将「${houseLabel(movedHouse)}」移动到住址 #${houses.value.length - insertIndex}`,
   )
 }
 </script>
@@ -220,25 +451,39 @@ const moveHouse = () => {
     </header>
 
     <el-empty
-      v-if="!houses.length"
+      v-if="!timelineEntries.length"
       description="还没有住址记录，点击「添加新住址」开始记录"
       :image-size="100"
     />
 
     <el-timeline v-else class="house-timeline">
       <el-timeline-item
-        v-for="house in houses"
-        :key="house.id"
-        :timestamp="formatDate(getHouseTimestamp(house)) || house.period || '既往住址'"
+        v-for="item in timelineEntries"
+        :key="item.key"
+        :timestamp="timelineTimestamp(item)"
         placement="top"
-        color="var(--sa-accent-gradient-start)"
+        :color="
+          item.type === 'renovation'
+            ? 'var(--sa-accent-gradient-end)'
+            : 'var(--sa-accent-gradient-start)'
+        "
       >
-        <div class="house-record">
+        <RenovationCard
+          v-if="item.type === 'renovation'"
+          :renovation="item.renovation"
+          :house="houseForRenovation(item.renovation)"
+          :number="renovationNumber(item.renovation)"
+          @renovate="openRenoCreateFromRenovation(item.renovation)"
+          @edit="openRenoEdit(item.renovation)"
+          @delete="removeRenovation(item.renovation)"
+        />
+
+        <div v-else class="house-record">
           <div class="house-photo">
             <img
-              v-if="house.photo"
-              :src="house.photo"
-              :alt="`${house.name || house.address}的房屋图片`"
+              v-if="item.house.photo"
+              :src="item.house.photo"
+              :alt="`${item.house.name || item.house.address}的房屋图片`"
             />
             <div v-else class="house-photo-empty">
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -255,23 +500,31 @@ const moveHouse = () => {
               <div class="house-title-wrap">
                 <span
                   class="house-seq"
-                  :title="`第 ${sequenceOf(house)} 处住址`"
+                  :title="`第 ${sequenceOf(item.house)} 处住址`"
                 >
-                  #{{ sequenceOf(house) }}
+                  #{{ sequenceOf(item.house) }}
                 </span>
                 <h3 class="house-name">
-                  {{ house.name || '未命名住址' }}
+                  {{ item.house.name || '未命名住址' }}
                 </h3>
               </div>
               <div class="house-head-meta">
-                <span v-if="house.period" class="house-period">
-                  {{ house.period }}
+                <span v-if="item.house.period" class="house-period">
+                  {{ item.house.period }}
                 </span>
                 <el-button
                   link
                   size="small"
                   class="house-edit"
-                  @click="openEdit(house)"
+                  @click="openRenoCreate(item.house)"
+                >
+                  装修
+                </el-button>
+                <el-button
+                  link
+                  size="small"
+                  class="house-edit"
+                  @click="openEdit(item.house)"
                 >
                   编辑
                 </el-button>
@@ -279,7 +532,7 @@ const moveHouse = () => {
                   link
                   size="small"
                   class="house-delete"
-                  @click="removeHouse(house)"
+                  @click="removeHouse(item.house)"
                 >
                   删除
                 </el-button>
@@ -287,24 +540,52 @@ const moveHouse = () => {
             </div>
 
             <p class="house-address">
-              {{ house.address || '未填写地址' }}
+              {{ item.house.address || '未填写地址' }}
             </p>
 
-            <p v-if="roomSummary(house)" class="house-rooms">
-              {{ roomSummary(house) }}
+            <p v-if="roomSummary(item.house)" class="house-rooms">
+              {{ roomSummary(item.house) }}
             </p>
 
             <div class="house-value">
               <span class="house-value-label">总价值</span>
               <strong class="house-value-number">
-                {{ formatPrice(house.price) }}
+                {{ formatPrice(item.house.price) }}
               </strong>
             </div>
 
-            <div v-if="houseMembers(house).length" class="house-members">
+            <div
+              v-if="floorPhotoEntries(item.house).length"
+              class="house-floor-photos"
+            >
+              <span class="house-floor-label">分层照片</span>
+              <div class="house-floor-grid">
+                <figure
+                  v-for="(photo, index) in floorPhotoEntries(item.house)"
+                  :key="photo.index"
+                  class="house-floor-item"
+                >
+                  <el-image
+                    :src="photo.photo"
+                    :alt="`${item.house.name || item.house.address}${photo.label}照片`"
+                    :preview-src-list="floorPhotoPreviews(item.house)"
+                    :initial-index="index"
+                    fit="cover"
+                    preview-teleported
+                    class="house-floor-image"
+                  />
+                  <figcaption>{{ photo.label }}</figcaption>
+                </figure>
+              </div>
+            </div>
+
+            <div
+              v-if="houseMembers(item.house).length"
+              class="house-members"
+            >
               <span class="house-members-label">居住成员</span>
               <el-tag
-                v-for="member in houseMembers(house)"
+                v-for="member in houseMembers(item.house)"
                 :key="member.id"
                 size="small"
                 effect="plain"
@@ -352,7 +633,7 @@ const moveHouse = () => {
             </el-radio-group>
           </div>
           <p class="order-hint">
-            按页面从新到旧排序，第 1 处为最上方的住址。保存后重新连续编号。
+            按页面从新到旧排序，最上方的住址序号最大。保存后重新连续编号。
           </p>
         </el-form-item>
       </el-form>
@@ -371,6 +652,13 @@ const moveHouse = () => {
     </el-dialog>
 
     <HouseForm v-model="showForm" :house="editingHouse" @submit="saveHouse" />
+
+    <RenovationForm
+      v-model="showRenoForm"
+      :renovation="editingReno"
+      :house="renoFormHouse"
+      @submit="saveRenovation"
+    />
   </div>
 </template>
 
@@ -578,6 +866,45 @@ const moveHouse = () => {
   font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
   font-size: 20px;
   color: var(--sa-accent);
+}
+
+.house-floor-photos {
+  margin-top: 14px;
+}
+
+.house-floor-label {
+  font-size: 12px;
+  color: #8a94a6;
+}
+
+.house-floor-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.house-floor-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 96px;
+  margin: 0;
+}
+
+.house-floor-image {
+  display: block;
+  width: 96px;
+  height: 72px;
+  overflow: hidden;
+  border: 1px solid #eef0f4;
+  border-radius: 8px;
+}
+
+.house-floor-item figcaption {
+  font-size: 11px;
+  color: #8a94a6;
+  text-align: center;
 }
 
 .house-members {

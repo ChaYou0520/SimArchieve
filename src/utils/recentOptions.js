@@ -1,11 +1,14 @@
-const STORAGE_PREFIX = 'simarchive:recent-options:'
+const STORAGE_PREFIX = 'sims3-family-archives:recent-options:'
+const LEGACY_STORAGE_PREFIX = 'simarchive:recent-options:'
 
-export const RECENT_LIMIT = 5
+export const RECENT_LIMIT = 10
 
 export const readRecentIds = (key) => {
   if (!key) return []
   try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}${key}`)
+    const raw =
+      localStorage.getItem(`${STORAGE_PREFIX}${key}`) ??
+      localStorage.getItem(`${LEGACY_STORAGE_PREFIX}${key}`)
     const parsed = raw ? JSON.parse(raw) : []
     return Array.isArray(parsed)
       ? parsed.filter((id) => typeof id === 'string' && id)

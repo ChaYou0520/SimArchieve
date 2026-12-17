@@ -11,7 +11,13 @@ import {
   renameHeadReferences,
 } from '../utils/familyActions'
 import { getGenerationHeads } from '../utils/familyHeads'
-import { areSiblings, getParentIds, getRelationLabel } from '../utils/relations'
+import { getFamilyMemberIds } from '../utils/familyTreeLayout'
+import {
+  areSiblings,
+  getParentIds,
+  getRelationLabel,
+  isRobot,
+} from '../utils/relations'
 import { toChineseNumber } from '../utils/chineseNumber'
 import {
   BIRTH_TAG,
@@ -87,6 +93,13 @@ const byRank = (a, b) =>
     store.characters.findIndex((item) => item.id === b.id)
 
 const birthTimes = computed(() => getBirthTimes(store.stories ?? []))
+const familyMemberIds = computed(() =>
+  getFamilyMemberIds(
+    store.characters,
+    store.relationships ?? [],
+    store.siteConfig,
+  ),
+)
 
 const byAge = (a, b) => {
   const timeA = birthTimes.value.get(a.id)
@@ -136,6 +149,7 @@ const relativeGroups = computed(() => {
       other.id,
       edges,
       birthTimes.value,
+      familyMemberIds.value,
     )
     if (!label) continue
     knownIds.add(other.id)
@@ -158,6 +172,7 @@ const relationName = (relative) =>
     relative.id,
     store.relationships,
     birthTimes.value,
+    familyMemberIds.value,
   ) || '亲属'
 
 const lifetimeWish = computed(
@@ -186,6 +201,8 @@ const headGenerations = computed(() => {
 })
 
 const isDeceased = computed(() => !!character.value?.deceased)
+
+const isRobotCharacter = computed(() => isRobot(character.value))
 
 const activeTab = ref('basic')
 watch(
@@ -258,10 +275,20 @@ const removeAvatar = () => {
 }
 
 const appearanceStages = [
-  { key: 'child', label: '儿童时期' },
-  { key: 'teen', label: '青年时期' },
-  { key: 'adult', label: '成年时期' },
+  { key: 'toddler', label: '幼儿' },
+  { key: 'child', label: '儿童' },
+  { key: 'adolescent', label: '青少年' },
+  { key: 'teen', label: '青年' },
+  { key: 'adult', label: '成年' },
+  { key: 'elder', label: '老年' },
 ]
+
+const ROBOT_PHOTO_KEY = 'robot'
+const robotAppearanceStage = { key: ROBOT_PHOTO_KEY, label: '外观' }
+
+const appearanceOptions = computed(() =>
+  isRobotCharacter.value ? [robotAppearanceStage] : appearanceStages,
+)
 
 const cropVisible = ref(false)
 const cropSrc = ref('')
@@ -269,18 +296,37 @@ const cropKey = ref(null)
 const cropTitle = computed(
   () =>
     `裁剪${
-      appearanceStages.find((stage) => stage.key === cropKey.value)?.label ?? ''
+      appearanceOptions.value.find((stage) => stage.key === cropKey.value)
+        ?.label ?? ''
     }照片（3:4）`,
 )
 
-const handleAppearancePick = (uploadFile, stage) => {
-  const file = uploadFile.raw
+const photoDialogVisible = ref(false)
+const photoDialogStage = ref('')
+
+const openPhotoDialog = () => {
+  photoDialogStage.value = isRobotCharacter.value ? ROBOT_PHOTO_KEY : ''
+  photoDialogVisible.value = true
+}
+
+const handleDialogPhotoPick = (uploadFile) => {
+  const stage = appearanceOptions.value.find(
+    (item) => item.key === photoDialogStage.value,
+  )
+  if (!stage) {
+    ElMessage.warning(
+      isRobotCharacter.value ? '请选择图片' : '请先选择年龄段',
+    )
+    return
+  }
+  const file = uploadFile?.raw
   if (!file || !file.type.startsWith('image/')) {
     ElMessage.warning('请选择图片文件')
     return
   }
   const reader = new FileReader()
   reader.onload = () => {
+    photoDialogVisible.value = false
     cropSrc.value = String(reader.result ?? '')
     cropKey.value = stage.key
     cropVisible.value = true
@@ -290,10 +336,12 @@ const handleAppearancePick = (uploadFile, stage) => {
 
 const applyAppearanceCrop = (dataUrl) => {
   if (!character.value || !cropKey.value || !dataUrl) return
-  character.value.photos = {
-    ...(character.value.photos ?? {}),
-    [cropKey.value]: dataUrl,
-  }
+  character.value.photos = isRobotCharacter.value
+    ? { [cropKey.value]: dataUrl }
+    : {
+        ...(character.value.photos ?? {}),
+        [cropKey.value]: dataUrl,
+      }
   ElMessage.success('照片已保存')
 }
 
@@ -302,6 +350,38 @@ const removeAppearance = (stage) => {
   const photos = { ...character.value.photos }
   delete photos[stage.key]
   character.value.photos = photos
+}
+
+const removePhotoDialogVisible = ref(false)
+const removePhotoDialogStage = ref('')
+
+const uploadedAppearanceStages = computed(() =>
+  appearanceOptions.value.filter((stage) =>
+    Boolean(character.value?.photos?.[stage.key]),
+  ),
+)
+
+const openRemovePhotoDialog = () => {
+  if (!uploadedAppearanceStages.value.length) {
+    ElMessage.info(
+      isRobotCharacter.value ? '暂无已上传的外观照片' : '暂无已上传的阶段照片',
+    )
+    return
+  }
+  removePhotoDialogStage.value = isRobotCharacter.value
+    ? ROBOT_PHOTO_KEY
+    : ''
+  removePhotoDialogVisible.value = true
+}
+
+const confirmRemovePhoto = () => {
+  const stage = appearanceOptions.value.find(
+    (item) => item.key === removePhotoDialogStage.value,
+  )
+  if (!stage || !character.value?.photos?.[stage.key]) return
+  removeAppearance(stage)
+  removePhotoDialogVisible.value = false
+  ElMessage.success('照片已移除')
 }
 
 const removeCharacter = async () => {
@@ -330,7 +410,7 @@ const goBack = () => router.push('/family-tree')
 
 <template>
   <div v-if="character" class="character-page">
-    <el-row :gutter="20" align="top">
+    <el-row :gutter="20">
       <el-col :xs="24" :md="8">
         <el-card class="profile-card" shadow="never">
           <div class="photo-frame" :class="{ 'is-deceased': isDeceased }">
@@ -369,14 +449,17 @@ const goBack = () => router.push('/family-tree')
               移除头像
             </el-button>
           </div>
-          <p class="avatar-hint">
-            头像单独保存并裁剪为 1:1，不会影响右侧「样貌变化」中的阶段照片。
-          </p>
 
           <h1 class="character-name">{{ character.name }}</h1>
           <div class="role-tags">
             <el-tag round effect="plain" class="stage-tag">
-              {{ character.ageStage || '未知阶段' }}
+              {{
+                isRobotCharacter
+                  ? character.quality
+                    ? `品质${character.quality}级`
+                    : '品质未记录'
+                  : character.ageStage || '未知阶段'
+              }}
             </el-tag>
             <el-tag v-if="isDeceased" round effect="plain" class="deceased-tag">
               已故
@@ -398,6 +481,10 @@ const goBack = () => router.push('/family-tree')
               <span class="info-value">{{ genderLabel }}</span>
             </div>
             <div class="info-row">
+              <span class="info-label">种族</span>
+              <span class="info-value">{{ character.species || '未记录' }}</span>
+            </div>
+            <div class="info-row">
               <span class="info-label">星座</span>
               <span class="info-value">{{ character.zodiac || '未记录' }}</span>
             </div>
@@ -405,7 +492,15 @@ const goBack = () => router.push('/family-tree')
               <span class="info-label">大学学位</span>
               <span class="info-value">{{ character.degree }}</span>
             </div>
-            <div class="info-row">
+            <div v-if="isRobotCharacter" class="info-row">
+              <span class="info-label">品质</span>
+              <span class="info-value">
+                {{
+                  character.quality ? `${character.quality}级` : '未记录'
+                }}
+              </span>
+            </div>
+            <div v-else class="info-row">
               <span class="info-label">生命阶段</span>
               <span class="info-value">{{ character.ageStage || '未记录' }}</span>
             </div>
@@ -446,28 +541,48 @@ const goBack = () => router.push('/family-tree')
         </el-card>
       </el-col>
 
-      <el-col :xs="24" :md="16">
-        <div class="detail-tabs">
-          <button
-            type="button"
-            class="detail-tab"
-            :class="{ active: activeTab === 'basic' }"
-            @click="activeTab = 'basic'"
-          >
-            基本信息
-          </button>
-          <button
-            type="button"
-            class="detail-tab"
-            :class="{ active: activeTab === 'log' }"
-            @click="activeTab = 'log'"
-          >
-            人物日志
-            <span v-if="characterStories.length" class="tab-count">
-              {{ characterStories.length }}
-            </span>
-          </button>
-        </div>
+      <el-col :xs="24" :md="16" class="detail-col">
+        <div class="detail-body">
+          <div class="detail-tabs">
+            <button
+              type="button"
+              class="detail-tab"
+              :class="{ active: activeTab === 'basic' }"
+              @click="activeTab = 'basic'"
+            >
+              基本信息
+            </button>
+            <button
+              type="button"
+              class="detail-tab"
+              :class="{ active: activeTab === 'photos' }"
+              @click="activeTab = 'photos'"
+            >
+              样貌变化
+            </button>
+            <button
+              type="button"
+              class="detail-tab"
+              :class="{ active: activeTab === 'log' }"
+              @click="activeTab = 'log'"
+            >
+              人物日志
+              <span v-if="characterStories.length" class="tab-count">
+                {{ characterStories.length }}
+              </span>
+            </button>
+            <button
+              type="button"
+              class="detail-tab"
+              :class="{ active: activeTab === 'relations' }"
+              @click="activeTab = 'relations'"
+            >
+              人物关系
+              <span v-if="relativeGroups.length" class="tab-count">
+                {{ relativeGroups.length }}
+              </span>
+            </button>
+          </div>
 
         <div v-if="activeTab === 'basic'" class="side-column">
           <el-card class="panel" shadow="never">
@@ -548,6 +663,132 @@ const goBack = () => router.push('/family-tree')
             <template #header>
               <div class="panel-header">
                 <span class="panel-mark" />
+                特征与终生奖励
+              </div>
+            </template>
+
+            <div class="section">
+              <p class="section-caption">特征</p>
+              <div
+                v-if="
+                  character.traits?.length ||
+                  character.socialTraits?.length ||
+                  character.academicTraits?.length
+                "
+                class="tag-wrap"
+              >
+                <el-tag
+                  v-for="trait in character.traits"
+                  :key="`trait-${trait}`"
+                  effect="plain"
+                  round
+                  class="trait-tag"
+                >
+                  {{ trait }}
+                </el-tag>
+                <el-tag
+                  v-for="trait in character.socialTraits"
+                  :key="`social-${trait}`"
+                  effect="plain"
+                  round
+                  class="trait-tag social-tag"
+                >
+                  社交：{{ trait }}
+                </el-tag>
+                <el-tag
+                  v-for="trait in character.academicTraits"
+                  :key="`academic-${trait}`"
+                  effect="plain"
+                  round
+                  class="trait-tag academic-tag"
+                >
+                  学术：{{ trait }}
+                </el-tag>
+              </div>
+              <p v-else class="muted">暂无特征记录</p>
+            </div>
+
+            <el-divider class="divider" />
+
+            <div class="section">
+              <p class="section-caption">终生奖励</p>
+              <div v-if="character.lifetimeRewards?.length" class="tag-wrap">
+                <el-tag
+                  v-for="reward in character.lifetimeRewards"
+                  :key="reward"
+                  effect="plain"
+                  round
+                  class="reward-tag"
+                >
+                  {{ reward }}
+                </el-tag>
+              </div>
+              <p v-else class="muted">尚未获得终生奖励</p>
+            </div>
+          </el-card>
+        </div>
+
+        <div v-else-if="activeTab === 'photos'" class="side-column">
+          <el-card class="panel appearance-panel" shadow="never">
+            <template #header>
+              <div class="panel-header">
+                <span class="panel-mark" />
+                样貌变化
+                <el-button
+                  class="panel-action"
+                  type="primary"
+                  plain
+                  round
+                  size="small"
+                  @click="openPhotoDialog"
+                >
+                  上传照片
+                </el-button>
+                <el-button
+                  type="danger"
+                  plain
+                  round
+                  size="small"
+                  :disabled="!uploadedAppearanceStages.length"
+                  @click="openRemovePhotoDialog"
+                >
+                  移除照片
+                </el-button>
+              </div>
+            </template>
+
+            <div class="appearance-grid">
+              <div
+                v-for="stage in appearanceOptions"
+                :key="stage.key"
+                class="appearance-item"
+              >
+                <span class="appearance-label">{{ stage.label }}</span>
+                <div class="appearance-frame">
+                  <img
+                    v-if="character.photos?.[stage.key]"
+                    :src="character.photos[stage.key]"
+                    :alt="`${character.name}${stage.label}照片`"
+                  />
+                  <div v-else class="appearance-empty">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        d="M4 5h3l1.5-2h7L17 5h3a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm8 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"
+                      />
+                    </svg>
+                    <span>暂无照片</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </el-card>
+        </div>
+
+        <div v-else-if="activeTab === 'relations'" class="side-column">
+          <el-card class="panel" shadow="never">
+            <template #header>
+              <div class="panel-header">
+                <span class="panel-mark" />
                 人物关系
               </div>
             </template>
@@ -574,142 +815,6 @@ const goBack = () => router.push('/family-tree')
               </div>
             </div>
             <p v-else class="muted">暂无关系记录</p>
-          </el-card>
-
-          <el-card class="panel" shadow="never">
-            <template #header>
-              <div class="panel-header">
-                <span class="panel-mark" />
-                特征与终生奖励
-              </div>
-            </template>
-
-            <div class="section">
-              <p class="section-caption">特征</p>
-              <div v-if="character.traits?.length" class="tag-wrap">
-                <el-tag
-                  v-for="trait in character.traits"
-                  :key="trait"
-                  effect="plain"
-                  round
-                  class="trait-tag"
-                >
-                  {{ trait }}
-                </el-tag>
-              </div>
-              <p v-else class="muted">暂无特征记录</p>
-            </div>
-
-            <el-divider class="divider" />
-
-            <div class="section">
-              <p class="section-caption">社交特征</p>
-              <div v-if="character.socialTraits?.length" class="tag-wrap">
-                <el-tag
-                  v-for="trait in character.socialTraits"
-                  :key="trait"
-                  effect="plain"
-                  round
-                  class="trait-tag social-tag"
-                >
-                  {{ trait }}
-                </el-tag>
-              </div>
-              <p v-else class="muted">暂无社交特征记录</p>
-            </div>
-
-            <el-divider class="divider" />
-
-            <div class="section">
-              <p class="section-caption">学术特征</p>
-              <div v-if="character.academicTraits?.length" class="tag-wrap">
-                <el-tag
-                  v-for="trait in character.academicTraits"
-                  :key="trait"
-                  effect="plain"
-                  round
-                  class="trait-tag academic-tag"
-                >
-                  {{ trait }}
-                </el-tag>
-              </div>
-              <p v-else class="muted">暂无学术特征记录</p>
-            </div>
-
-            <el-divider class="divider" />
-
-            <div class="section">
-              <p class="section-caption">终生奖励</p>
-              <div v-if="character.lifetimeRewards?.length" class="tag-wrap">
-                <el-tag
-                  v-for="reward in character.lifetimeRewards"
-                  :key="reward"
-                  effect="plain"
-                  round
-                  class="reward-tag"
-                >
-                  {{ reward }}
-                </el-tag>
-              </div>
-              <p v-else class="muted">尚未获得终生奖励</p>
-            </div>
-          </el-card>
-
-          <el-card class="panel appearance-panel" shadow="never">
-            <template #header>
-              <div class="panel-header">
-                <span class="panel-mark" />
-                样貌变化
-              </div>
-            </template>
-
-            <div class="appearance-grid">
-              <div
-                v-for="stage in appearanceStages"
-                :key="stage.key"
-                class="appearance-item"
-              >
-                <span class="appearance-label">{{ stage.label }}</span>
-                <div class="appearance-frame">
-                  <img
-                    v-if="character.photos?.[stage.key]"
-                    :src="character.photos[stage.key]"
-                    :alt="`${character.name}${stage.label}照片`"
-                  />
-                  <div v-else class="appearance-empty">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        d="M4 5h3l1.5-2h7L17 5h3a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm8 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"
-                      />
-                    </svg>
-                    <span>暂无照片</span>
-                  </div>
-                </div>
-                <div class="appearance-actions">
-                  <el-upload
-                    :auto-upload="false"
-                    :show-file-list="false"
-                    accept="image/*"
-                    :on-change="(file) => handleAppearancePick(file, stage)"
-                  >
-                    <el-button size="small" round>
-                      {{ character.photos?.[stage.key] ? '更换' : '上传' }}
-                    </el-button>
-                  </el-upload>
-                  <el-button
-                    v-if="character.photos?.[stage.key]"
-                    size="small"
-                    round
-                    @click="removeAppearance(stage)"
-                  >
-                    移除
-                  </el-button>
-                </div>
-              </div>
-            </div>
-            <p class="appearance-hint">
-              仅保存 3:4 照片，上传后可手动裁剪多余部分。
-            </p>
           </el-card>
         </div>
 
@@ -783,6 +888,7 @@ const goBack = () => router.push('/family-tree')
           </div>
           <el-empty v-else description="暂无相关故事节点" :image-size="80" />
         </el-card>
+        </div>
       </el-col>
     </el-row>
 
@@ -791,6 +897,96 @@ const goBack = () => router.push('/family-tree')
       :character="character"
       @submit="handleSave"
     />
+
+    <el-dialog
+      v-model="photoDialogVisible"
+      :title="isRobotCharacter ? '上传外观照片' : '上传阶段照片'"
+      width="420px"
+      align-center
+      :close-on-click-modal="false"
+    >
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item v-if="!isRobotCharacter" label="年龄段">
+          <el-select
+            v-model="photoDialogStage"
+            placeholder="请选择年龄段"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="stage in appearanceStages"
+              :key="stage.key"
+              :label="stage.label"
+              :value="stage.key"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="选择图片">
+          <el-upload
+            :auto-upload="false"
+            :show-file-list="false"
+            accept="image/*"
+            :disabled="!photoDialogStage"
+            :on-change="handleDialogPhotoPick"
+          >
+            <el-button
+              type="primary"
+              plain
+              round
+              :disabled="!photoDialogStage"
+            >
+              上传图片
+            </el-button>
+          </el-upload>
+          <p class="photo-dialog-hint">
+            {{
+              isRobotCharacter
+                ? '选择图片后可裁剪并保存为机器人的外观照片'
+                : photoDialogStage
+                  ? '选择图片后可裁剪并保存到对应年龄段'
+                  : '请先选择年龄段'
+            }}
+          </p>
+        </el-form-item>
+      </el-form>
+    </el-dialog>
+
+    <el-dialog
+      v-model="removePhotoDialogVisible"
+      :title="isRobotCharacter ? '移除外观照片' : '移除阶段照片'"
+      width="420px"
+      align-center
+      :close-on-click-modal="false"
+    >
+      <el-form v-if="!isRobotCharacter" label-position="top" @submit.prevent>
+        <el-form-item label="年龄段">
+          <el-select
+            v-model="removePhotoDialogStage"
+            placeholder="请选择要移除照片的年龄段"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="stage in uploadedAppearanceStages"
+              :key="stage.key"
+              :label="stage.label"
+              :value="stage.key"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button round @click="removePhotoDialogVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="danger"
+          round
+          :disabled="!removePhotoDialogStage"
+          @click="confirmRemovePhoto"
+        >
+          移除
+        </el-button>
+      </template>
+    </el-dialog>
 
     <PhotoCropper
       v-model="cropVisible"
@@ -894,13 +1090,6 @@ const goBack = () => router.push('/family-tree')
   margin-top: 14px;
 }
 
-.avatar-hint {
-  margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #a8b0bd;
-}
-
 .character-name {
   margin: 16px 0 10px;
   font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif;
@@ -943,7 +1132,7 @@ const goBack = () => router.push('/family-tree')
 .info-row {
   display: flex;
   justify-content: space-between;
-  padding: 12px 6px;
+  padding: 8px 6px;
   font-size: 14px;
   border-bottom: 1px dashed #f0f2f5;
 }
@@ -980,8 +1169,36 @@ const goBack = () => router.push('/family-tree')
   flex: none;
 }
 
+.detail-col {
+  position: relative;
+}
+
+.detail-body {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.detail-body > .side-column,
+.detail-body > .log-panel {
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 991px) {
+  .detail-body {
+    position: static;
+    overflow: visible;
+  }
+}
+
 .detail-tabs {
   display: inline-flex;
+  flex: none;
+  align-self: flex-start;
   gap: 4px;
   padding: 4px;
   margin-bottom: 18px;
@@ -1140,7 +1357,10 @@ const goBack = () => router.push('/family-tree')
   display: flex;
   flex-direction: column;
   gap: 20px;
-  height: 100%;
+}
+
+.side-column > .panel:last-child {
+  flex: 1;
 }
 
 .panel {
@@ -1388,25 +1608,42 @@ const goBack = () => router.push('/family-tree')
 }
 
 .appearance-panel {
+  display: flex;
+  flex-direction: column;
   margin-top: auto;
+}
+
+.panel :deep(.el-card__header) {
+  padding: 10px 16px;
+}
+
+.appearance-panel :deep(.el-card__body) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 6px 16px 12px;
 }
 
 .appearance-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
 }
 
 .appearance-item {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 4px;
+  min-height: 0;
 }
 
 .appearance-label {
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.2;
   color: #8a94a6;
+  text-align: center;
 }
 
 .appearance-frame {
@@ -1448,13 +1685,27 @@ const goBack = () => router.push('/family-tree')
   font-size: 12px;
 }
 
-.appearance-actions {
-  display: flex;
-  gap: 8px;
+@media (min-width: 992px) {
+  .appearance-grid {
+    flex: 1;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    min-height: 0;
+  }
+
+  .appearance-frame {
+    flex: 1;
+    aspect-ratio: auto;
+    min-height: 0;
+  }
 }
 
-.appearance-hint {
-  margin: 14px 0 0;
+.panel-action {
+  margin-left: auto;
+}
+
+.photo-dialog-hint {
+  width: 100%;
+  margin: 8px 0 0;
   font-size: 12px;
   color: #a8b0bd;
 }

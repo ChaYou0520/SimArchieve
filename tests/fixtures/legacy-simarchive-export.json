@@ -1,0 +1,33 @@
+{
+  "app": "SimArchive",
+  "version": 1,
+  "exportedAt": "2026-12-15T08:00:00.000Z",
+  "data": {
+    "siteConfig": {
+      "title": "SimArchive",
+      "map": "日落溪谷",
+      "familyName": "莫里家族",
+      "theme": "warm",
+      "generation": 1
+    },
+    "characters": [
+      {
+        "id": "char-legacy-1",
+        "name": "艾琳·莫里",
+        "gender": "female",
+        "ageStage": "青年",
+        "birthRank": 1,
+        "deceased": false,
+        "avatar": "",
+        "traits": ["雄心勃勃"],
+        "lifetimeRewards": [],
+        "photos": {},
+        "parentIds": []
+      }
+    ],
+    "relationships": [],
+    "treeOffsets": {},
+    "stories": [],
+    "houses": []
+  }
+}

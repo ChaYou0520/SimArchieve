@@ -1,7 +1,8 @@
 const photoKeyByStage = {
   婴儿: 'child',
-  幼儿: 'child',
+  幼儿: 'toddler',
   儿童: 'child',
+  青少年: 'adolescent',
   青年: 'teen',
   成年: 'adult',
   老年: 'elder',

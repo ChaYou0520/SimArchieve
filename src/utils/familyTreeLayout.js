@@ -1,5 +1,5 @@
 import { getGenerationHeads } from './familyHeads'
-import { getParentIds, getSurname } from './relations'
+import { getCreatorId, getParentIds, getSurname, isRobot } from './relations'
 
 export const CARD_WIDTH = 190
 export const CARD_HEIGHT = 88
@@ -16,7 +16,7 @@ const ROMANTIC_TYPES = new Set(['partner', 'boyfriend', 'girlfriend'])
 // Only married partners join a family tree; unmarried boyfriends/girlfriends
 // and crushes stay out even when they are co-parents.
 const MARRIED_TYPES = new Set(['partner'])
-const STAGE_ORDER = ['婴儿', '幼儿', '儿童', '青年', '成年', '老年']
+const STAGE_ORDER = ['婴儿', '幼儿', '儿童', '青少年', '青年', '成年', '老年']
 
 const round = (value) => Math.round(value * 10) / 10
 
@@ -113,8 +113,23 @@ const resolveVisiblePeople = (
     spouses.get(edge.toId).add(edge.fromId)
   }
   const visible = new Set(blood)
-  for (const id of blood) {
-    for (const spouseId of spouses.get(id) ?? []) visible.add(spouseId)
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const person of allPeople) {
+      if (visible.has(person.id)) continue
+      const creatorId = getCreatorId(edges, person.id)
+      const partnerOfVisible = [...(spouses.get(person.id) ?? [])].some((id) =>
+        visible.has(id),
+      )
+      if (
+        (creatorId && visible.has(creatorId)) ||
+        partnerOfVisible
+      ) {
+        visible.add(person.id)
+        changed = true
+      }
+    }
   }
 
   return {
@@ -296,8 +311,21 @@ export const buildFamilyTreeLayout = (
   const orderIndex = new Map(people.map((person, index) => [person.id, index]))
   const unitOfCharacter = new Map()
 
-  const parentsOf = (person) =>
-    getParentIds(person).filter((id) => byId.has(id) && id !== person.id)
+  const parentsOf = (person) => {
+    const ids = getParentIds(person).filter(
+      (id) => byId.has(id) && id !== person.id,
+    )
+    const creatorId = getCreatorId(relationships, person.id)
+    if (
+      creatorId &&
+      creatorId !== person.id &&
+      byId.has(creatorId) &&
+      !ids.includes(creatorId)
+    ) {
+      ids.push(creatorId)
+    }
+    return ids
+  }
 
   const birthRank = (id) => {
     const rank = Number(byId.get(id)?.birthRank)
@@ -316,8 +344,11 @@ export const buildFamilyTreeLayout = (
   }
 
   // 「出生」故事记录得早 → 年龄更大 → 靠左；没有出生记录时再看排行、
-  // 年龄阶段和录入顺序。
+  // 年龄阶段和录入顺序。晶锥机器人默认排在最后。
   const comparePeople = (a, b) => {
+    const robotA = isRobot(byId.get(a))
+    const robotB = isRobot(byId.get(b))
+    if (robotA !== robotB) return robotA ? 1 : -1
     const timeA = birthTimeOf(a)
     const timeB = birthTimeOf(b)
     if (timeA != null && timeB != null && timeA !== timeB) return timeA - timeB
@@ -579,6 +610,7 @@ export const buildFamilyTreeLayout = (
         id,
         name: person.name ?? '',
         ageStage: person.ageStage ?? '',
+        quality: person.quality ?? null,
         x: unit.x + index * (CARD_WIDTH + PARTNER_GAP) + offset.dx,
         y: top + offset.dy,
         width: CARD_WIDTH,

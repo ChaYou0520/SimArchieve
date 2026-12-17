@@ -14,6 +14,7 @@ import {
 } from '../utils/storySequence'
 import { parseChineseNumber, toChineseNumber } from '../utils/chineseNumber'
 import { getProfilePhoto } from '../utils/profilePhoto'
+import { isRobot } from '../utils/relations'
 
 const store = useFamilyStore()
 const router = useRouter()
@@ -36,6 +37,11 @@ const headGenerationsOf = (character) =>
   generationHeads.value
     .filter((head) => head.name === character.name)
     .map((head) => head.generation)
+
+const stageLabel = (character) =>
+  isRobot(character) && character.quality
+    ? `品质${character.quality}级`
+    : character.ageStage
 
 const familyMembers = computed(() => {
   const ids = getFamilyMemberIds(
@@ -447,7 +453,10 @@ watch(
                 <el-avatar
                   :size="40"
                   class="member-avatar"
-                  :class="{ 'is-deceased': character.deceased }"
+                  :class="{
+                    'is-deceased': character.deceased,
+                    'is-family-head': headGenerationsOf(character).length,
+                  }"
                   :src="getProfilePhoto(character)"
                   :style="avatarStyle(index)"
                 >
@@ -462,7 +471,7 @@ watch(
                       round
                       class="member-stage"
                     >
-                      {{ character.ageStage }}
+                      {{ stageLabel(character) }}
                     </el-tag>
                     <el-tag
                       v-if="character.deceased"
@@ -903,8 +912,8 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 56px;
-  padding: 5px 10px;
+  height: 62px;
+  padding: 4px 10px;
   overflow: hidden;
   border: 1px solid #eef0f4;
   border-radius: 12px;
@@ -963,6 +972,13 @@ body {
   --el-tag-text-color: #8a94a6;
   --el-tag-border-color: #d7dce4;
   background: #f4f6f9;
+}
+
+.member-avatar.is-family-head {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 4px var(--sa-accent),
+    0 0 0 6px var(--sa-accent-ring);
 }
 
 .member-avatar.is-deceased {

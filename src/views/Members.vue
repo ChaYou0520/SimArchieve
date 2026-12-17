@@ -1,9 +1,15 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import CharacterForm from '../components/CharacterForm.vue'
 import { useFamilyStore } from '../stores/familyStore'
+import {
+  deleteCharacter,
+  renameHeadReferences,
+} from '../utils/familyActions'
 import { getGenerationHeads } from '../utils/familyHeads'
-import { getSurname } from '../utils/relations'
+import { getSurname, isRobot } from '../utils/relations'
 import { toChineseNumber } from '../utils/chineseNumber'
 import { getAvatarStyle, getProfilePhoto } from '../utils/profilePhoto'
 
@@ -17,7 +23,12 @@ const members = computed(() => {
   const query = normalizedQuery.value
   if (!query) return store.characters
   return store.characters.filter((character) =>
-    [character.name, getSurname(character), character.ageStage]
+    [
+      character.name,
+      getSurname(character),
+      character.ageStage,
+      character.species,
+    ]
       .filter(Boolean)
       .some((text) => String(text).includes(query)),
   )
@@ -48,6 +59,58 @@ const headGenerationsOf = (character) =>
     .map((head) => head.generation)
 
 const openCharacter = (id) => router.push(`/character/${id}`)
+
+const showForm = ref(false)
+
+const openAdd = () => {
+  showForm.value = true
+}
+
+const saveCharacter = (character) => {
+  const index = store.characters.findIndex((item) => item.id === character.id)
+  const previous = index === -1 ? null : store.characters[index]
+  if (previous && previous.name !== character.name) {
+    renameHeadReferences(store, previous.name, character.name)
+  }
+  if (index === -1) store.characters.push(character)
+  else store.characters.splice(index, 1, character)
+  ElMessage.success(index === -1 ? '人物已添加' : '人物已更新')
+}
+
+const removeDialogVisible = ref(false)
+const removeTargetId = ref('')
+
+const openRemoveDialog = () => {
+  removeTargetId.value = ''
+  removeDialogVisible.value = true
+}
+
+const confirmRemove = async () => {
+  const current = store.characters.find(
+    (character) => character.id === removeTargetId.value,
+  )
+  if (!current) {
+    ElMessage.info('请先选择要删除的人物')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确定删除人物「${current.name}」吗？此操作不可撤销。`,
+      '删除人物',
+      {
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
+  deleteCharacter(store, current.id)
+  removeDialogVisible.value = false
+  removeTargetId.value = ''
+  ElMessage.success('人物已删除')
+}
 </script>
 
 <template>
@@ -60,12 +123,20 @@ const openCharacter = (id) => router.push(`/character/${id}`)
           <span class="member-total">{{ store.characters.length }}</span>
         </p>
       </div>
-      <el-input
-        v-model="search"
-        clearable
-        class="member-search"
-        placeholder="搜索姓名、姓氏或年龄段"
-      />
+      <div class="head-actions">
+        <el-input
+          v-model="search"
+          clearable
+          class="member-search"
+          placeholder="搜索姓名、姓氏、年龄段或种族"
+        />
+        <el-button type="primary" plain round @click="openAdd">
+          添加人物
+        </el-button>
+        <el-button type="danger" plain round @click="openRemoveDialog">
+          删除人物
+        </el-button>
+      </div>
     </header>
 
     <div v-if="surnameGroups.length" class="surname-groups">
@@ -91,7 +162,10 @@ const openCharacter = (id) => router.push(`/character/${id}`)
             <el-avatar
               :size="48"
               class="member-avatar"
-              :class="{ 'is-deceased': character.deceased }"
+              :class="{
+                'is-deceased': character.deceased,
+                'is-family-head': headGenerationsOf(character).length,
+              }"
               :src="getProfilePhoto(character)"
               :style="getAvatarStyle(character.name)"
             >
@@ -106,12 +180,20 @@ const openCharacter = (id) => router.push(`/character/${id}`)
                   {{ getSurname(character) }}家族
                 </el-tag>
                 <el-tag
-                  v-if="character.ageStage"
+                  v-if="character.ageStage && !isRobot(character)"
                   size="small"
                   effect="plain"
                   round
                 >
                   {{ character.ageStage }}
+                </el-tag>
+                <el-tag
+                  v-if="isRobot(character) && character.quality"
+                  size="small"
+                  effect="plain"
+                  round
+                >
+                  品质{{ character.quality }}级
                 </el-tag>
                 <el-tag
                   v-if="character.deceased"
@@ -144,6 +226,46 @@ const openCharacter = (id) => router.push(`/character/${id}`)
       :description="normalizedQuery ? '没有匹配的成员' : '还没有添加成员'"
       :image-size="96"
     />
+
+    <CharacterForm v-model="showForm" @submit="saveCharacter" />
+
+    <el-dialog
+      v-model="removeDialogVisible"
+      title="删除人物"
+      width="420px"
+      align-center
+      :close-on-click-modal="false"
+    >
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="选择要删除的人物">
+          <el-select
+            v-model="removeTargetId"
+            filterable
+            clearable
+            placeholder="搜索并选择人物"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="character in store.characters"
+              :key="character.id"
+              :label="character.name"
+              :value="character.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button round @click="removeDialogVisible = false">取消</el-button>
+        <el-button
+          type="danger"
+          round
+          :disabled="!removeTargetId"
+          @click="confirmRemove"
+        >
+          删除
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -186,9 +308,17 @@ const openCharacter = (id) => router.push(`/character/${id}`)
   line-height: 20px;
 }
 
+.head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .member-search {
-  width: 260px;
+  width: 240px;
   max-width: 100%;
+  margin-right: 12px;
 }
 
 .surname-groups {
@@ -254,6 +384,13 @@ const openCharacter = (id) => router.push(`/character/${id}`)
 
 .member-avatar {
   flex: none;
+}
+
+.member-avatar.is-family-head {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 4px var(--sa-accent),
+    0 0 0 6px var(--sa-accent-ring);
 }
 
 .member-avatar.is-deceased {

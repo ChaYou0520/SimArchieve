@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useFamilyStore } from './stores/familyStore'
 import { applyTheme } from './utils/theme'
+import { ARCHIVE_APP_ID, normalizeArchive } from './utils/archiveFile'
 
 const route = useRoute()
 const router = useRouter()
@@ -13,11 +14,11 @@ const fileInputRef = ref(null)
 watchEffect(() => applyTheme(store.siteConfig.theme))
 
 const activeMenu = computed(() =>
-  route.path.startsWith('/character/') ? '/family-tree' : route.path,
+  route.path.startsWith('/character/') ? '/members' : route.path,
 )
 
 const buildArchive = () => ({
-  app: 'SimArchive',
+  app: ARCHIVE_APP_ID,
   version: 1,
   exportedAt: new Date().toISOString(),
   data: {
@@ -53,44 +54,6 @@ const exportArchive = () => {
   link.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
   ElMessage.success('存档已导出')
-}
-
-const normalizeArchive = (raw) => {
-  const data = raw?.data && typeof raw.data === 'object' ? raw.data : raw
-  if (!data || !Array.isArray(data.characters)) return null
-  const validCharacters = data.characters.every(
-    (item) => item && typeof item === 'object' && item.id,
-  )
-  if (!validCharacters) return null
-  return {
-    siteConfig:
-      data.siteConfig && typeof data.siteConfig === 'object'
-        ? {
-            title: 'SimArchive',
-            map: '',
-            familyName: '',
-            familyNames: {},
-            familyHeads: {},
-            mainFamilyKey: '',
-            theme: 'warm',
-            profileOptions: {},
-            headOfFamily: '',
-            generationHeads: {},
-            generation: 1,
-            ...data.siteConfig,
-          }
-        : null,
-    characters: data.characters,
-    relationships: Array.isArray(data.relationships)
-      ? data.relationships
-      : [],
-    treeOffsets:
-      data.treeOffsets && typeof data.treeOffsets === 'object'
-        ? data.treeOffsets
-        : {},
-    stories: Array.isArray(data.stories) ? data.stories : [],
-    houses: Array.isArray(data.houses) ? data.houses : [],
-  }
 }
 
 const pickImportFile = () => {
@@ -230,6 +193,6 @@ const handleImportFile = async (event) => {
 }
 
 .app-main {
-  padding: 84px 24px 24px;
+  padding: 72px 24px 24px;
 }
 </style>

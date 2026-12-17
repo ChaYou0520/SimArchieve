@@ -1,6 +1,7 @@
 import localforage from 'localforage'
 
 export const db = localforage.createInstance({
+  // 沿用原名以兼容已有本地存档，修改会导致用户数据丢失。
   name: 'SimArchiveDB',
   storeName: 'sim_archive',
 })
